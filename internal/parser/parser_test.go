@@ -214,3 +214,27 @@ template dup(x, x):
 		t.Fatalf("expected edit intent, got %q", ts.Intent)
 	}
 }
+
+func TestParseParamStmt(t *testing.T) {
+	src := `type new file "cmd/${service}/main.go"
+param service
+param port = "8080"
+`
+	prog, errs := Parse("param.al", src)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	p1, ok := prog.Stmts[1].(*ast.ParamStmt)
+	if !ok || p1.Name != "service" || p1.Default != nil {
+		t.Fatalf("expected required ParamStmt service, got %#v", prog.Stmts[1])
+	}
+	p2, ok := prog.Stmts[2].(*ast.ParamStmt)
+	if !ok || p2.Name != "port" || p2.Default == nil {
+		t.Fatalf("expected optional ParamStmt port with default, got %#v", prog.Stmts[2])
+	}
+
+	_, badErrs := Parse("badparam.al", "type run\nparam\n")
+	if len(badErrs) == 0 {
+		t.Fatalf("expected error for missing param name")
+	}
+}

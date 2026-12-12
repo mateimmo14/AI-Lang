@@ -90,6 +90,10 @@ Wrong argument counts and recursive template calls are rejected at compile time.
 
 ## Real-Coding Rigor Directives
 
+### `param <name> [= "<default>"]`
+
+Declares a top-level parameter that can be set or overridden from the CLI with `--var name=value`. Without a default, the parameter is required at compile time.
+
 ### `code [<lang>]:` and `code [<lang>] """..."""`
 
 Embeds **verbatim** source code that the agent must include as written. Inside an indented `code` block, `#`, `//`, `{...}`, quotes, and `${...}` are preserved untouched (only the common leading indentation is stripped):

@@ -55,3 +55,13 @@ alang examples/glob_project.al --stdout
 alang examples/glob_project.al --stdout --format xml
 alang examples/glob_project.al --stdout --format compact
 ```
+
+## 7. Parameterized Builds (`examples/release_service.al`)
+
+Demonstrates required `param service` and optional `param port = "8080"` overridden via `--var`:
+
+```sh
+alang examples/release_service.al --var service=billing --stdout
+alang copy examples/release_service.al --var service=billing --var port=9000
+alang stats examples/release_service.al --var service=billing
+```

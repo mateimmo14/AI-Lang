@@ -224,3 +224,39 @@ function main:
 		}
 	}
 }
+
+func TestCollectStatsAndEstimateTokens(t *testing.T) {
+	if EstimateTokens("") != 0 || EstimateTokens("abcd") != 1 || EstimateTokens("abcde") != 2 {
+		t.Fatalf("unexpected EstimateTokens values")
+	}
+
+	loader := func(path string) (string, error) {
+		if path == "schema.sql" {
+			return "CREATE TABLE items (id INT);", nil
+		}
+		return "", fmt.Errorf("not found: %s", path)
+	}
+	src := `type new file "items.go"
+embed "schema.sql"
+function main:
+    prompt("Implement item CRUD handlers").proceed()
+    verify "CRUD endpoints pass tests"
+`
+	prog, diags := checker.CheckSource("items.al", src, loader)
+	if checker.HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+	st := CollectStats(prog)
+	if st.Steps != 2 {
+		t.Fatalf("expected 2 steps, got %d", st.Steps)
+	}
+	if st.EmbeddedFiles != 1 || st.EmbeddedBytes != len("CREATE TABLE items (id INT);") {
+		t.Fatalf("unexpected embedded stats: %+v", st)
+	}
+	if len(st.Formats) != 3 {
+		t.Fatalf("expected 3 format stats, got %d", len(st.Formats))
+	}
+	if st.Formats[2].Tokens >= st.Formats[0].Tokens {
+		t.Fatalf("expected compact tokens (%d) < markdown tokens (%d)", st.Formats[2].Tokens, st.Formats[0].Tokens)
+	}
+}

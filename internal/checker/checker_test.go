@@ -2,6 +2,7 @@ package checker
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -410,5 +411,119 @@ function main:
 	_, errRec := CheckSource("rec.al", "type run\ntemplate a():\n    b()\ntemplate b():\n    a()\na()\n", nil)
 	if !HasErrors(errRec) || !strings.Contains(errRec[0].Message, "recursive template expansion") {
 		t.Fatalf("expected recursion error, got %v", errRec)
+	}
+}
+
+func TestCheckerParamsAndVars(t *testing.T) {
+	src := `type new file "cmd/${service}/main.go"
+param service
+param port = "8080"
+
+function main:
+    prompt("Listen on :${port} for ${service}").proceed()
+`
+	// 1. Missing required param
+	_, diagsMissing := CheckSourceWithOptions("svc.al", src, CheckOptions{})
+	if !HasErrors(diagsMissing) || !strings.Contains(diagsMissing[0].Message, "missing required param \"service\"") {
+		t.Fatalf("expected missing required param error, got %v", diagsMissing)
+	}
+
+	// 2. Satisfied required param + default port
+	progDef, diagsDef := CheckSourceWithOptions("svc.al", src, CheckOptions{
+		Vars: map[string]string{"service": "billing"},
+	})
+	if HasErrors(diagsDef) {
+		t.Fatalf("unexpected errors: %v", diagsDef)
+	}
+	if progDef.TargetFile != "cmd/billing/main.go" {
+		t.Fatalf("unexpected target file: %q", progDef.TargetFile)
+	}
+	sec := progDef.Items[0].(*SectionItem)
+	ps := sec.Items[0].(*PromptStep)
+	if ps.Instruction != "Listen on :8080 for billing" {
+		t.Fatalf("unexpected instruction: %q", ps.Instruction)
+	}
+
+	// 3. Overridden optional param
+	progOver, diagsOver := CheckSourceWithOptions("svc.al", src, CheckOptions{
+		Vars: map[string]string{"service": "auth", "port": "9090"},
+	})
+	if HasErrors(diagsOver) {
+		t.Fatalf("unexpected errors: %v", diagsOver)
+	}
+	secOver := progOver.Items[0].(*SectionItem)
+	psOver := secOver.Items[0].(*PromptStep)
+	if psOver.Instruction != "Listen on :9090 for auth" {
+		t.Fatalf("unexpected overridden instruction: %q", psOver.Instruction)
+	}
+
+	// 4. Unknown --var
+	_, diagsUnk := CheckSourceWithOptions("svc.al", src, CheckOptions{
+		Vars: map[string]string{"service": "auth", "bogus": "123"},
+	})
+	if !HasErrors(diagsUnk) || !strings.Contains(diagsUnk[0].Message, "unknown --var \"bogus\"") {
+		t.Fatalf("expected unknown --var error, got %v", diagsUnk)
+	}
+
+	// 5. Param declared in added child file is accepted as known --var
+	loader := memLoader(map[string]string{
+		"child.al": "type file \"${pkg}/file.go\"\nparam pkg\nprompt(\"Build ${pkg}\").proceed()\n",
+	})
+	_, diagsChild := CheckSourceWithOptions("parent.al", "type run\nadd(\"child.al\")\n", CheckOptions{
+		Loader: loader,
+		Vars:   map[string]string{"pkg": "orders"},
+	})
+	if HasErrors(diagsChild) {
+		t.Fatalf("unexpected errors with child param: %v", diagsChild)
+	}
+}
+
+func TestCheckerVerifyPaths(t *testing.T) {
+	existing := map[string]bool{
+		"API.md":          true,
+		"existing_new.go": true,
+		"internal/app.go": true,
+	}
+	statFn := func(path string) (os.FileInfo, error) {
+		if existing[path] {
+			return nil, nil
+		}
+		return nil, os.ErrNotExist
+	}
+
+	// 1. Valid edit target + valid context -> clean
+	_, diagsOK := CheckSourceWithOptions("ok.al", "type edit file \"internal/app.go\"\ncontext \"API.md\"\n", CheckOptions{
+		Stat:        statFn,
+		VerifyPaths: true,
+	})
+	if len(diagsOK) != 0 {
+		t.Fatalf("expected zero diagnostics, got %v", diagsOK)
+	}
+
+	// 2. Missing context -> error
+	_, diagsCtx := CheckSourceWithOptions("badctx.al", "type run\ncontext \"MISSING.md\"\n", CheckOptions{
+		Stat:        statFn,
+		VerifyPaths: true,
+	})
+	if !HasErrors(diagsCtx) || !strings.Contains(diagsCtx[0].Message, "context path \"MISSING.md\" does not exist") {
+		t.Fatalf("expected missing context error, got %v", diagsCtx)
+	}
+
+	// 3. Missing edit target -> error
+	_, diagsEdit := CheckSourceWithOptions("badedit.al", "type edit file \"nope.go\"\n", CheckOptions{
+		Stat:        statFn,
+		VerifyPaths: true,
+	})
+	if !HasErrors(diagsEdit) || !strings.Contains(diagsEdit[0].Message, "edit target \"nope.go\" does not exist") {
+		t.Fatalf("expected missing edit target error, got %v", diagsEdit)
+	}
+
+	// 4. Existing new target -> warning (not error)
+	_, diagsNew := CheckSourceWithOptions("warnnew.al", "type new file \"existing_new.go\"\n", CheckOptions{
+		Stat:        statFn,
+		VerifyPaths: true,
+	})
+	if HasErrors(diagsNew) || len(diagsNew) != 1 || diagsNew[0].Severity != "warning" {
+		t.Fatalf("expected 1 warning for existing new target, got %v", diagsNew)
 	}
 }

@@ -1,4 +1,4 @@
-.TH ALANG 1 "2026-12-12" "alang v0.2.0" "AI-Lang Manual"
+.TH ALANG 1 "2026-12-12" "alang v0.3.0" "AI-Lang Manual"
 .SH NAME
 alang \- compile AI-Lang (.al) files into top-to-bottom agent execution sheets
 .SH SYNOPSIS
@@ -10,9 +10,23 @@ alang \- compile AI-Lang (.al) files into top-to-bottom agent execution sheets
 .I file.al
 [\fIoptions\fR]
 .br
+.B alang copy
+.I file.al
+[\fIoptions\fR]
+.br
 .B alang check
 .I file.al
 [\fB\-\-strict\fR]
+[\fB\-\-verify\-paths\fR]
+[\fB\-\-var\fR \fIkey=value\fR]
+.br
+.B alang stats
+.I file.al
+[\fIoptions\fR]
+.br
+.B alang diff
+.I file.al
+[\fIoptions\fR]
 .br
 .B alang init
 [\fIfile.al\fR]
@@ -43,17 +57,30 @@ or after \fIfile.al\fR.
 Lexes, parses, validates, and compiles \fIfile.al\fR and its \fBimport\fR/\fBadd()\fR
 dependencies into the chosen output format.
 .TP
-.B check \fIfile.al\fR [\fB\-\-strict\fR]
-Validates syntax, imports, \fBadd()\fR targets, \fBembed\fR paths, and semantic
-rules without writing an output file. Prints a summary with the target output
-filename and step count.
+.B copy \fIfile.al\fR [options]
+Compiles \fIfile.al\fR and copies the output directly to the system clipboard
+(auto-detecting \fBwl\-copy\fR, \fBxclip\fR, \fBxsel\fR, or \fBpbcopy\fR) and
+prints step count and estimated token count.
+.TP
+.B check \fIfile.al\fR [options]
+Validates syntax, imports, \fBadd()\fR targets, \fBembed\fR paths,
+\fBparam\fR overrides, and semantic rules without writing an output file.
+.TP
+.B stats \fIfile.al\fR [options]
+Prints step count, embedded file count/bytes, and estimated token counts across
+\fBmarkdown\fR, \fBxml\fR, and \fBcompact\fR formats.
+.TP
+.B diff \fIfile.al\fR [options]
+Compiles \fIfile.al\fR in memory and compares against the existing output file on
+disk. Prints a unified diff and exits 1 if missing or out of date; prints
+"Up to date" and exits 0 if identical.
 .TP
 .B init [\fIfile.al\fR] [options]
 Scaffolds a starter \fI.al\fR file (defaults to \fIprompt.al\fR). Fails if the
 target file already exists unless \fB\-\-force\fR is given.
 .TP
 .B version
-Prints the \fBalang\fR version (\fBalang v0.2.0\fR).
+Prints the \fBalang\fR version (\fBalang v0.3.0\fR).
 .TP
 .B help
 Displays concise CLI usage information.
@@ -73,6 +100,16 @@ Write output inside directory \fIdir\fR (default: current directory).
 .TP
 .B \-\-stdout
 Print generated output to standard output instead of writing a file.
+.TP
+.BR \-\-var " " \fIkey=value\fR
+Set or override a top-level \fBparam\fR value (repeatable).
+.TP
+.B \-\-verify\-paths
+Verify that \fBcontext\fR paths and \fBtype edit file\fR targets exist on disk
+(and warn if a \fBtype new file\fR target already exists).
+.TP
+.B \-\-stats
+Print step, embed, and token estimates after building.
 .TP
 .B \-\-strict
 Treat warnings (such as prompt variables declared without calling
@@ -108,6 +145,10 @@ disallowed; use \fBstep "\fItitle\fB":\fR instead. Allows \fBadd()\fR.
 .B name "\fINAME\fR"
 Sets the output filename to \fI<NAME>.md\fR (or \fI<NAME>.xml\fR with
 \fB\-\-format xml\fR) instead of \fIPROMPT.md\fR.
+.TP
+.B param \fIname\fR [= "\fIdefault\fR"]
+Declares a CLI-overridable string parameter at the top level. Parameters without
+a default are required and must be supplied via \fB\-\-var\fR.
 .TP
 .B import "\fImodule.al\fR"
 Imports variables, \fBcontext\fR, \fBembed\fR, \fBrule\fR, \fBavoid\fR,

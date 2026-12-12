@@ -163,6 +163,8 @@ func (p *Parser) parseStmt() ast.Stmt {
 	switch tok.Type {
 	case token.NAME:
 		return p.parseNameStmt()
+	case token.PARAM:
+		return p.parseParamStmt()
 	case token.TYPE:
 		return p.parseTypeStmt()
 	case token.IMPORT:
@@ -214,6 +216,26 @@ func (p *Parser) parseNameStmt() ast.Stmt {
 	}
 	p.expectEndOfLine()
 	return &ast.NameStmt{Position: tok.Pos, Value: val}
+}
+
+func (p *Parser) parseParamStmt() ast.Stmt {
+	tok := p.advance() // consume 'param'
+	nameTok, ok := p.expect(token.IDENT, "parameter name after 'param'")
+	if !ok {
+		p.syncToNextLine()
+		return nil
+	}
+	var def ast.Expr
+	if p.cur().Type == token.ASSIGN {
+		p.advance() // consume '='
+		def = p.parseExpr()
+		if def == nil {
+			p.syncToNextLine()
+			return nil
+		}
+	}
+	p.expectEndOfLine()
+	return &ast.ParamStmt{Position: tok.Pos, Name: nameTok.Literal, Default: def}
 }
 
 func (p *Parser) parseTypeStmt() ast.Stmt {

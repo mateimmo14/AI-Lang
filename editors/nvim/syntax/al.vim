@@ -7,7 +7,7 @@ syntax match alComment "#.*$" contains=@Spell
 
 " Keywords & directives
 syntax keyword alControl if else for step function template
-syntax keyword alDirective name type file run new edit import context embed as rule avoid note verify code
+syntax keyword alDirective name type file run new edit import context embed as rule avoid note verify code param
 syntax keyword alBuiltin prompt add
 
 " Methods on prompt values

@@ -111,13 +111,16 @@ function RegisterRoutes:
 ```sh
 alang <file.al> [flags]          # Compile <file.al> (shorthand for `alang build`)
 alang build <file.al> [flags]    # Compile <file.al> into an execution sheet
-alang check <file.al> [--strict] # Validate syntax, imports, add(), and rules
+alang copy <file.al> [flags]     # Compile and copy output to system clipboard
+alang check <file.al> [flags]    # Validate syntax, imports, add(), params, and paths
+alang stats <file.al> [flags]    # Show step count, embedded bytes, and token estimates
+alang diff <file.al> [flags]     # Compare compiled output against file on disk
 alang init [file.al] [flags]     # Scaffold a starter .al file
-alang version                    # Print version (alang v0.2.0)
+alang version                    # Print version (alang v0.3.0)
 alang help                       # Show CLI help
 ```
 
-### Build Flags
+### Build / Copy / Diff Flags
 
 Flags can appear before or after `<file.al>`:
 
@@ -126,7 +129,10 @@ Flags can appear before or after `<file.al>`:
 | `-f`, `--format <fmt>` | Output format: `markdown` (default), `xml`, or `compact` |
 | `-o <path>` | Output file path, or directory (uses `<name>.md` / `PROMPT.md` inside that directory) |
 | `--out-dir <dir>` | Output directory when `-o` is omitted (default `.`) |
-| `--stdout` | Print compiled output to stdout instead of writing a file |
+| `--var key=value` | Set or override a `param` value (repeatable) |
+| `--verify-paths` | Verify `context` and target file paths exist on disk |
+| `--stats` | Print step, embed, and token estimates after compiling (`build`) |
+| `--stdout` | Print compiled output to stdout instead of writing a file (`build`) |
 | `--strict` | Treat warnings (such as un-proceeded prompt variables) as errors |
 
 ---
@@ -140,6 +146,7 @@ Flags can appear before or after `<file.al>`:
 | `type edit file "<path>"` | Target a file for surgical edits preserving unrelated code |
 | `type run` | Multi-file / project mode (`function` disallowed; `add()` allowed) |
 | `name "<NAME>"` | Output `<NAME>.md` (or `<NAME>.xml`) instead of `PROMPT.md` |
+| `param <name> [= "..."]` | Declare required or defaultable CLI parameter (`--var`) |
 | `import "<module.al>"` | Share `rule`, `avoid`, `context`, `embed`, `template`, vars, and prompts |
 | `add("<file.al>" \| "<glob>")` | Embed `type file` specs inside `type run` (supports sorted globs) |
 | `prompt("<text>")` | Create a prompt; chain `.with(...)`, `.expect(...)`, `.proceed([further])` |

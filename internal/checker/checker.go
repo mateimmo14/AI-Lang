@@ -30,6 +30,18 @@ type FileLoader func(path string) (string, error)
 // GlobFunc expands a file glob pattern into matching paths.
 type GlobFunc func(pattern string) ([]string, error)
 
+// StatFunc inspects file metadata on disk for path verification.
+type StatFunc func(path string) (os.FileInfo, error)
+
+// CheckOptions configures optional loader, glob, stat, parameter overrides, and path verification.
+type CheckOptions struct {
+	Loader      FileLoader
+	Glob        GlobFunc
+	Stat        StatFunc
+	Vars        map[string]string
+	VerifyPaths bool
+}
+
 // OSFileLoader reads files from the local filesystem.
 func OSFileLoader(path string) (string, error) {
 	b, err := os.ReadFile(path)
@@ -246,8 +258,17 @@ func (s *scope) set(name string, v value) {
 
 // CheckFile reads, parses, and checks an .al file from disk.
 func CheckFile(entryPath string) (*ResolvedProgram, []Diagnostic) {
+	return CheckFileWithOptions(entryPath, CheckOptions{})
+}
+
+// CheckFileWithOptions reads, parses, and checks an .al file from disk with CheckOptions.
+func CheckFileWithOptions(entryPath string, opts CheckOptions) (*ResolvedProgram, []Diagnostic) {
 	clean := filepath.Clean(entryPath)
-	src, err := OSFileLoader(clean)
+	loader := opts.Loader
+	if loader == nil {
+		loader = OSFileLoader
+	}
+	src, err := loader(clean)
 	if err != nil {
 		return nil, []Diagnostic{{
 			Pos:      token.Position{File: clean, Line: 1, Column: 1},
@@ -255,7 +276,8 @@ func CheckFile(entryPath string) (*ResolvedProgram, []Diagnostic) {
 			Message:  fmt.Sprintf("cannot read file: %v", err),
 		}}
 	}
-	return CheckSourceWithGlob(clean, src, OSFileLoader, filepath.Glob)
+	opts.Loader = loader
+	return CheckSourceWithOptions(clean, src, opts)
 }
 
 // CheckSource parses and checks an .al program starting from filePath and src,
@@ -266,21 +288,44 @@ func CheckSource(filePath, src string, loader FileLoader) (*ResolvedProgram, []D
 
 // CheckSourceWithGlob parses and checks an .al program using custom file and glob resolvers.
 func CheckSourceWithGlob(filePath, src string, loader FileLoader, globFn GlobFunc) (*ResolvedProgram, []Diagnostic) {
+	return CheckSourceWithOptions(filePath, src, CheckOptions{
+		Loader: loader,
+		Glob:   globFn,
+	})
+}
+
+// CheckSourceWithOptions parses and checks an .al program with full CheckOptions.
+func CheckSourceWithOptions(filePath, src string, opts CheckOptions) (*ResolvedProgram, []Diagnostic) {
+	loader := opts.Loader
 	if loader == nil {
 		loader = OSFileLoader
 	}
+	globFn := opts.Glob
 	if globFn == nil {
 		globFn = filepath.Glob
 	}
-	c := &checker{
-		loader:      loader,
-		glob:        globFn,
-		activeStack: []string{filepath.Clean(filePath)},
-		imported:    make(map[string]bool),
-		templates:   make(map[string]*templateDef),
-		rootScope:   newScope(nil),
+	statFn := opts.Stat
+	if statFn == nil {
+		statFn = os.Stat
 	}
-	prog := c.checkEntry(filepath.Clean(filePath), src)
+	varsCopy := make(map[string]string, len(opts.Vars))
+	for k, v := range opts.Vars {
+		varsCopy[k] = v
+	}
+	c := &checker{
+		loader:         loader,
+		glob:           globFn,
+		stat:           statFn,
+		vars:           varsCopy,
+		verifyPaths:    opts.VerifyPaths,
+		activeStack:    []string{filepath.Clean(filePath)},
+		imported:       make(map[string]bool),
+		templates:      make(map[string]*templateDef),
+		declaredParams: make(map[string]bool),
+		knownParams:    make(map[string]bool),
+		rootScope:      newScope(nil),
+	}
+	prog := c.checkEntry(filepath.Clean(filePath), src, false)
 	return prog, c.diags
 }
 
@@ -293,15 +338,20 @@ type templateDef struct {
 }
 
 type checker struct {
-	loader        FileLoader
-	glob          GlobFunc
-	activeStack   []string
-	imported      map[string]bool
-	templates     map[string]*templateDef
-	templateStack []string
-	rootScope     *scope
-	diags         []Diagnostic
-	inFunction    bool
+	loader         FileLoader
+	glob           GlobFunc
+	stat           StatFunc
+	vars           map[string]string
+	verifyPaths    bool
+	activeStack    []string
+	imported       map[string]bool
+	templates      map[string]*templateDef
+	templateStack  []string
+	declaredParams map[string]bool
+	knownParams    map[string]bool
+	rootScope      *scope
+	diags          []Diagnostic
+	inFunction     bool
 }
 
 func (c *checker) errorAt(pos token.Position, format string, args ...any) {
@@ -320,7 +370,7 @@ func (c *checker) warnAt(pos token.Position, format string, args ...any) {
 	})
 }
 
-func (c *checker) checkEntry(filePath, src string) *ResolvedProgram {
+func (c *checker) checkEntry(filePath, src string, isChild bool) *ResolvedProgram {
 	astProg, parseErrs := parser.Parse(filePath, src)
 	for _, pe := range parseErrs {
 		c.errorAt(pe.Pos, "%s", pe.Message)
@@ -334,7 +384,8 @@ func (c *checker) checkEntry(filePath, src string) *ResolvedProgram {
 		OutputName: "PROMPT",
 	}
 
-	// Pre-scan top-level `type` and `name` directives so Mode is known before checking blocks.
+	// Pre-scan top-level `type`, `name`, and `param` directives so Mode and parameters
+	// are known before evaluating `type file "...${param}..."` or blocks.
 	var seenType, seenName bool
 	for _, stmt := range astProg.Stmts {
 		switch s := stmt.(type) {
@@ -352,6 +403,8 @@ func (c *checker) checkEntry(filePath, src string) *ResolvedProgram {
 				continue
 			}
 			seenName = true
+		case *ast.ParamStmt:
+			c.handleParam(s, c.rootScope)
 		}
 	}
 
@@ -361,6 +414,20 @@ func (c *checker) checkEntry(filePath, src string) *ResolvedProgram {
 
 	resolved.Items = c.checkStmtList(astProg.Stmts, c.rootScope, resolved, filePath, false, false)
 	resolved.Items = c.finalizeDeferredPrompts(resolved.Items)
+
+	if !isChild && len(c.vars) > 0 {
+		keys := make([]string, 0, len(c.vars))
+		for k := range c.vars {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		pos := token.Position{File: filePath, Line: 1, Column: 1}
+		for _, k := range keys {
+			if !c.knownParams[k] {
+				c.errorAt(pos, "unknown --var %q: no matching 'param %s' declared", k, k)
+			}
+		}
+	}
 	return resolved
 }
 
@@ -385,6 +452,14 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 				}
 			}
 
+		case *ast.ParamStmt:
+			if inBlock {
+				c.errorAt(s.Position, "'param' directive is only allowed at the top level")
+			} else if isImport {
+				c.handleParam(s, sc)
+			}
+			// Top-level ParamStmt in the non-imported file was already bound during checkEntry pre-scan.
+
 		case *ast.TypeStmt:
 			if inBlock {
 				c.errorAt(s.Position, "'type' directive is only allowed at the top level")
@@ -397,6 +472,13 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 						c.errorAt(s.Position, "'type file' requires a non-empty target path")
 					} else {
 						resolved.TargetFile = target
+						if c.verifyPaths {
+							if s.Intent == "edit" && !c.pathExists(target, curFile) {
+								c.errorAt(s.Position, "--verify-paths: edit target %q does not exist", target)
+							} else if s.Intent == "new" && c.pathExists(target, curFile) {
+								c.warnAt(s.Position, "--verify-paths: new target %q already exists", target)
+							}
+						}
 					}
 				}
 			}
@@ -433,6 +515,9 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 				if !ok {
 					continue
 				}
+			}
+			if c.verifyPaths && !c.pathExists(target, curFile) {
+				c.errorAt(s.Position, "--verify-paths: context path %q does not exist", target)
 			}
 			if !inBlock {
 				resolved.Contexts = append(resolved.Contexts, ContextItem{Target: target, Note: note})
@@ -877,15 +962,23 @@ func (c *checker) addSingleFile(pos token.Position, displayPath, targetPath stri
 	}
 
 	child := &checker{
-		loader:      c.loader,
-		glob:        c.glob,
-		activeStack: append(append([]string(nil), c.activeStack...), targetPath),
-		imported:    make(map[string]bool),
-		templates:   make(map[string]*templateDef),
-		rootScope:   newScope(nil),
+		loader:         c.loader,
+		glob:           c.glob,
+		stat:           c.stat,
+		vars:           c.vars,
+		verifyPaths:    c.verifyPaths,
+		activeStack:    append(append([]string(nil), c.activeStack...), targetPath),
+		imported:       make(map[string]bool),
+		templates:      make(map[string]*templateDef),
+		declaredParams: make(map[string]bool),
+		knownParams:    make(map[string]bool),
+		rootScope:      newScope(nil),
 	}
-	childProg := child.checkEntry(targetPath, src)
+	childProg := child.checkEntry(targetPath, src, true)
 	c.diags = append(c.diags, child.diags...)
+	for k := range child.knownParams {
+		c.knownParams[k] = true
+	}
 
 	if childProg.Mode != "file" || childProg.TargetFile == "" {
 		modeLabel := childProg.Mode
@@ -906,6 +999,61 @@ func (c *checker) addSingleFile(pos token.Position, displayPath, targetPath stri
 		Avoids:     childProg.Avoids,
 		Items:      childProg.Items,
 	}
+}
+
+func (c *checker) handleParam(stmt *ast.ParamStmt, sc *scope) {
+	if c.declaredParams[stmt.Name] {
+		c.errorAt(stmt.Position, "duplicate 'param' %q", stmt.Name)
+		return
+	}
+	c.declaredParams[stmt.Name] = true
+	c.knownParams[stmt.Name] = true
+
+	var defVal string
+	var defOK bool
+	if stmt.Default != nil {
+		defVal, defOK = c.evalString(stmt.Default, sc)
+	}
+
+	if override, ok := c.vars[stmt.Name]; ok {
+		sc.set(stmt.Name, stringVal{val: override})
+		return
+	}
+	if stmt.Default != nil {
+		if defOK {
+			sc.set(stmt.Name, stringVal{val: defVal})
+		}
+		return
+	}
+	c.errorAt(stmt.Position, "missing required param %q (pass --var %s=<value>)", stmt.Name, stmt.Name)
+}
+
+func (c *checker) pathExists(rawPath, curFile string) bool {
+	if strings.ContainsAny(rawPath, "*?[") {
+		matches, err := c.glob(rawPath)
+		if err == nil && len(matches) > 0 {
+			return true
+		}
+		if !filepath.IsAbs(rawPath) {
+			rel := filepath.Join(filepath.Dir(curFile), rawPath)
+			if matches, err := c.glob(rel); err == nil && len(matches) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	if _, err := c.stat(rawPath); err == nil {
+		return true
+	}
+	if !filepath.IsAbs(rawPath) {
+		dir := filepath.Dir(curFile)
+		if dir != "." && dir != "" {
+			if _, err := c.stat(filepath.Join(dir, rawPath)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *checker) inActiveStack(path string) bool {

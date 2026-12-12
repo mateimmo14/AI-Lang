@@ -31,6 +31,18 @@ name "UPDATE_DOCS"
 
 Sets the output Markdown filename to `<NAME>.md` (here `UPDATE_DOCS.md`) instead of `PROMPT.md`. If `<NAME>` already ends in `.md`, `.md` is not duplicated. Useful for keeping multiple reusable specs in one repository (e.g., `UPDATE_DOCS.md`, `MIGRATE_DB.md`).
 
+### `param` (CLI-Overridable Parameters)
+
+Top-level `param` declarations let you parameterize a spec from the CLI using repeatable `--var key=value`:
+
+```python
+param service          # required: must be passed via --var service=<value>
+param port = "8080"    # optional: defaults to "8080" unless overridden by --var port=<value>
+```
+
+- Passing `--var` for an undeclared `param` or omitting a required `param` is a compile error.
+- Parameters bind as string variables in top-level scope and work with `${param}` interpolation (including inside `type file "cmd/${service}/main.go"`).
+
 ## Strings & Interpolation
 
 AI-Lang supports single-quoted (`'...'`), double-quoted (`"..."`), and triple-quoted (`"""..."""` / `'''...'''`) string literals.
@@ -78,6 +90,7 @@ prompt("Listen on :${port}").proceed()
   - `function` block used when `type` is `run`
   - `add()` used when `type` is `file`, or targeting a file whose `type` is `run`
   - Circular `import` or `add()` chains
+  - Missing required `param`, unknown `--var`, or missing `--verify-paths` path
   - Undefined identifier, undefined `${var}`, or invalid method/argument count
 - **Warnings** are printed to `stderr` (and fail the build when `--strict` is passed):
   - Declaring `x = prompt("...")` in the entry file without ever calling `x.proceed()` (emits the prompt in-place at its declaration site for convenience).

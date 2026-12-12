@@ -52,7 +52,7 @@
         },
         {
           "name": "keyword.directive.al",
-          "match": "\\b(name|type|file|run|new|edit|import|context|embed|as|rule|avoid|note|verify|code)\\b"
+          "match": "\\b(name|type|file|run|new|edit|import|context|embed|as|rule|avoid|note|verify|code|param)\\b"
         }
       ]
     },

@@ -34,6 +34,16 @@ type NameStmt struct {
 func (s *NameStmt) Pos() token.Position { return s.Position }
 func (s *NameStmt) stmtNode()           {}
 
+// ParamStmt declares a CLI-overridable parameter: `param service` or `param port = "8080"`.
+type ParamStmt struct {
+	Position token.Position
+	Name     string
+	Default  Expr // nil when required
+}
+
+func (s *ParamStmt) Pos() token.Position { return s.Position }
+func (s *ParamStmt) stmtNode()           {}
+
 // TypeStmt sets the compilation mode: `type file "main.go"`, `type new file "main.go"`,
 // `type edit file "main.go"`, or `type run`.
 type TypeStmt struct {

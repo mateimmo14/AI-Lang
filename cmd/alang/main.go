@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"github.com/mateimmo14/AI-Lang/internal/compiler"
 )
 
-const version = "v0.2.0"
+const version = "v0.3.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -35,6 +36,12 @@ func run(args []string) int {
 		return runBuild(args[1:])
 	case "check":
 		return runCheck(args[1:])
+	case "copy":
+		return runCopy(args[1:])
+	case "stats":
+		return runStats(args[1:])
+	case "diff":
+		return runDiff(args[1:])
 	case "init":
 		return runInit(args[1:])
 	default:
@@ -47,26 +54,53 @@ func printUsage() {
 	fmt.Print(`AI-Lang (alang) — compile .al files into structured PROMPT.md execution sheets
 
 Usage:
-  alang <file.al> [flags]         Compile <file.al> into PROMPT.md (or <name>.md)
-  alang build <file.al> [flags]   Same as 'alang <file.al>'
-  alang check <file.al> [--strict] Validate syntax, imports, and rules without writing output
-  alang init [file.al] [flags]    Create a starter .al file
-  alang version                   Print alang version
-  alang help                      Show this help
+  alang <file.al> [flags]          Compile <file.al> into PROMPT.md (or <name>.md)
+  alang build <file.al> [flags]    Same as 'alang <file.al>'
+  alang copy <file.al> [flags]     Compile <file.al> and copy output to system clipboard
+  alang check <file.al> [flags]    Validate syntax, imports, params, and rules
+  alang stats <file.al> [flags]    Show step count, embedded bytes, and token estimates
+  alang diff <file.al> [flags]     Compare compiled output against existing file on disk
+  alang init [file.al] [flags]     Create a starter .al file
+  alang version                    Print alang version
+  alang help                       Show this help
 
-Build flags:
-  -f, --format <fmt>  Output format: markdown (default), xml, or compact
-  -o <path>           Write output to file path (or inside dir if <path> is a directory)
-  --out-dir <dir>     Write output inside <dir> (default: current directory)
-  --stdout            Print generated output to stdout instead of writing a file
+Common flags (build, copy, check, stats, diff):
+  --var key=value     Set or override a 'param' value (repeatable)
+  --verify-paths      Verify context and target paths exist on disk
   --strict            Treat warnings as errors
 
+Build / Copy / Diff flags:
+  -f, --format <fmt>  Output format: markdown (default), xml, or compact
+  -o <path>           Output file path, or directory (build/diff)
+  --out-dir <dir>     Write output inside <dir> (default: current directory)
+  --stdout            Print compiled output to stdout instead of writing a file (build)
+  --stats             Print token & format statistics after building (build)
+
 Init flags:
-  --type <file|run> Target mode (default: file)
-  --target <path>   Target file path when --type=file (default: main.go)
-  --name <NAME>     Optional output Markdown name (e.g. UPDATE_DOCS)
-  --force           Overwrite existing .al file
+  --type <file|run>   Target mode (default: file)
+  --target <path>     Target file path when --type=file (default: main.go)
+  --name <NAME>       Optional output Markdown name (e.g. UPDATE_DOCS)
+  --force             Overwrite existing .al file
 `)
+}
+
+type varMapFlag map[string]string
+
+func (v varMapFlag) String() string {
+	return fmt.Sprintf("%v", map[string]string(v))
+}
+
+func (v varMapFlag) Set(raw string) error {
+	idx := strings.IndexByte(raw, '=')
+	if idx <= 0 {
+		return fmt.Errorf("invalid --var %q (expected key=value)", raw)
+	}
+	key := strings.TrimSpace(raw[:idx])
+	if key == "" {
+		return fmt.Errorf("invalid --var %q (empty key)", raw)
+	}
+	v[key] = raw[idx+1:]
+	return nil
 }
 
 // reorderFlags moves flag tokens before positional arguments so Go's flag.FlagSet
@@ -97,15 +131,21 @@ func runBuild(args []string) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var outPath, outDir, formatStr string
-	var toStdout, strict bool
+	var toStdout, strict, verifyPaths, showStats bool
+	vars := make(varMapFlag)
 	fs.StringVar(&outPath, "o", "", "output file path or directory")
 	fs.StringVar(&outDir, "out-dir", ".", "output directory")
 	fs.StringVar(&formatStr, "format", "markdown", "output format (markdown, xml, compact)")
 	fs.StringVar(&formatStr, "f", "markdown", "output format (markdown, xml, compact)")
 	fs.BoolVar(&toStdout, "stdout", false, "write output to stdout")
 	fs.BoolVar(&strict, "strict", false, "treat warnings as errors")
+	fs.BoolVar(&verifyPaths, "verify-paths", false, "verify context and target paths exist on disk")
+	fs.BoolVar(&showStats, "stats", false, "print token and format stats after compiling")
+	fs.Var(vars, "var", "set or override a param value (key=value)")
 
-	ordered := reorderFlags(args, map[string]bool{"o": true, "out-dir": true, "format": true, "f": true})
+	ordered := reorderFlags(args, map[string]bool{
+		"o": true, "out-dir": true, "format": true, "f": true, "var": true,
+	})
 	if err := fs.Parse(ordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -123,7 +163,10 @@ func runBuild(args []string) int {
 	}
 	inputPath := fs.Arg(0)
 
-	prog, diags := checker.CheckFile(inputPath)
+	prog, diags := checker.CheckFileWithOptions(inputPath, checker.CheckOptions{
+		Vars:        map[string]string(vars),
+		VerifyPaths: verifyPaths,
+	})
 	hasErr, hasWarn := printDiagnostics(diags)
 	if hasErr || (strict && hasWarn) {
 		return 1
@@ -132,6 +175,9 @@ func runBuild(args []string) int {
 	out, steps := compiler.CompileWithFormat(prog, format)
 	if toStdout {
 		fmt.Print(out)
+		if showStats {
+			printStatsTable(os.Stderr, compiler.CollectStats(prog))
+		}
 		return 0
 	}
 
@@ -147,6 +193,9 @@ func runBuild(args []string) int {
 		return 1
 	}
 	fmt.Printf("Compiled %s -> %s (%d steps)\n", inputPath, dest, steps)
+	if showStats {
+		printStatsTable(os.Stdout, compiler.CollectStats(prog))
+	}
 	return 0
 }
 
@@ -171,10 +220,13 @@ func resolveOutputPath(outPath, outDir string, prog *checker.ResolvedProgram, fo
 func runCheck(args []string) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	var strict bool
+	var strict, verifyPaths bool
+	vars := make(varMapFlag)
 	fs.BoolVar(&strict, "strict", false, "treat warnings as errors")
+	fs.BoolVar(&verifyPaths, "verify-paths", false, "verify context and target paths exist on disk")
+	fs.Var(vars, "var", "set or override a param value (key=value)")
 
-	ordered := reorderFlags(args, map[string]bool{})
+	ordered := reorderFlags(args, map[string]bool{"var": true})
 	if err := fs.Parse(ordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -187,7 +239,10 @@ func runCheck(args []string) int {
 	}
 	inputPath := fs.Arg(0)
 
-	prog, diags := checker.CheckFile(inputPath)
+	prog, diags := checker.CheckFileWithOptions(inputPath, checker.CheckOptions{
+		Vars:        map[string]string(vars),
+		VerifyPaths: verifyPaths,
+	})
 	hasErr, hasWarn := printDiagnostics(diags)
 	if hasErr || (strict && hasWarn) {
 		return 1
@@ -196,6 +251,165 @@ func runCheck(args []string) int {
 	_, steps := compiler.Compile(prog)
 	fmt.Printf("OK: %s -> %s (%d steps)\n", inputPath, compiler.OutputFilename(prog), steps)
 	return 0
+}
+
+func runCopy(args []string) int {
+	fs := flag.NewFlagSet("copy", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var formatStr string
+	var strict, verifyPaths bool
+	vars := make(varMapFlag)
+	fs.StringVar(&formatStr, "format", "markdown", "output format (markdown, xml, compact)")
+	fs.StringVar(&formatStr, "f", "markdown", "output format (markdown, xml, compact)")
+	fs.BoolVar(&strict, "strict", false, "treat warnings as errors")
+	fs.BoolVar(&verifyPaths, "verify-paths", false, "verify context and target paths exist on disk")
+	fs.Var(vars, "var", "set or override a param value (key=value)")
+
+	ordered := reorderFlags(args, map[string]bool{"format": true, "f": true, "var": true})
+	if err := fs.Parse(ordered); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	format, err := compiler.ParseFormat(formatStr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "error: expected exactly one <file.al> argument")
+		return 1
+	}
+	inputPath := fs.Arg(0)
+
+	prog, diags := checker.CheckFileWithOptions(inputPath, checker.CheckOptions{
+		Vars:        map[string]string(vars),
+		VerifyPaths: verifyPaths,
+	})
+	hasErr, hasWarn := printDiagnostics(diags)
+	if hasErr || (strict && hasWarn) {
+		return 1
+	}
+
+	out, steps := compiler.CompileWithFormat(prog, format)
+	if err := copyToClipboard(out); err != nil {
+		fmt.Fprintf(os.Stderr, "error: clipboard copy failed: %v\n", err)
+		return 1
+	}
+	tokens := compiler.EstimateTokens(out)
+	fmt.Printf("Copied %s to clipboard (%d steps, ~%d tokens)\n", inputPath, steps, tokens)
+	return 0
+}
+
+func runStats(args []string) int {
+	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var strict, verifyPaths bool
+	vars := make(varMapFlag)
+	fs.BoolVar(&strict, "strict", false, "treat warnings as errors")
+	fs.BoolVar(&verifyPaths, "verify-paths", false, "verify context and target paths exist on disk")
+	fs.Var(vars, "var", "set or override a param value (key=value)")
+
+	ordered := reorderFlags(args, map[string]bool{"var": true})
+	if err := fs.Parse(ordered); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "error: expected exactly one <file.al> argument")
+		return 1
+	}
+	inputPath := fs.Arg(0)
+
+	prog, diags := checker.CheckFileWithOptions(inputPath, checker.CheckOptions{
+		Vars:        map[string]string(vars),
+		VerifyPaths: verifyPaths,
+	})
+	hasErr, hasWarn := printDiagnostics(diags)
+	if hasErr || (strict && hasWarn) {
+		return 1
+	}
+
+	printStatsTable(os.Stdout, compiler.CollectStats(prog))
+	return 0
+}
+
+func printStatsTable(w io.Writer, st compiler.ProgramStats) {
+	fmt.Fprintf(w, "Stats for %s (mode=%s, steps=%d, embedded=%d files / %d bytes)\n",
+		st.SourceFile, st.Mode, st.Steps, st.EmbeddedFiles, st.EmbeddedBytes)
+	fmt.Fprintf(w, "  %-10s %8s %7s %11s\n", "FORMAT", "BYTES", "LINES", "EST. TOKENS")
+	for _, f := range st.Formats {
+		fmt.Fprintf(w, "  %-10s %8d %7d %11s\n", f.Format, f.Bytes, f.Lines, fmt.Sprintf("~%d", f.Tokens))
+	}
+}
+
+func runDiff(args []string) int {
+	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var outPath, outDir, formatStr string
+	var strict, verifyPaths bool
+	vars := make(varMapFlag)
+	fs.StringVar(&outPath, "o", "", "output file path or directory")
+	fs.StringVar(&outDir, "out-dir", ".", "output directory")
+	fs.StringVar(&formatStr, "format", "markdown", "output format (markdown, xml, compact)")
+	fs.StringVar(&formatStr, "f", "markdown", "output format (markdown, xml, compact)")
+	fs.BoolVar(&strict, "strict", false, "treat warnings as errors")
+	fs.BoolVar(&verifyPaths, "verify-paths", false, "verify context and target paths exist on disk")
+	fs.Var(vars, "var", "set or override a param value (key=value)")
+
+	ordered := reorderFlags(args, map[string]bool{
+		"o": true, "out-dir": true, "format": true, "f": true, "var": true,
+	})
+	if err := fs.Parse(ordered); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	format, err := compiler.ParseFormat(formatStr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "error: expected exactly one <file.al> argument")
+		return 1
+	}
+	inputPath := fs.Arg(0)
+
+	prog, diags := checker.CheckFileWithOptions(inputPath, checker.CheckOptions{
+		Vars:        map[string]string(vars),
+		VerifyPaths: verifyPaths,
+	})
+	hasErr, hasWarn := printDiagnostics(diags)
+	if hasErr || (strict && hasWarn) {
+		return 1
+	}
+
+	out, _ := compiler.CompileWithFormat(prog, format)
+	dest := resolveOutputPath(outPath, outDir, prog, format)
+
+	existingBytes, err := os.ReadFile(dest)
+	if err != nil {
+		if os.IsNotExist(err) {
+			fmt.Printf("Missing: %s (run 'alang %s' to generate)\n", dest, inputPath)
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "error: cannot read %s: %v\n", dest, err)
+		return 1
+	}
+
+	existing := string(existingBytes)
+	if existing == out {
+		fmt.Printf("Up to date: %s\n", dest)
+		return 0
+	}
+
+	fmt.Print(unifiedDiff(dest, dest+" (compiled)", existing, out))
+	return 1
 }
 
 func runInit(args []string) int {

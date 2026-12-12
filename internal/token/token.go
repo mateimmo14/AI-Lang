@@ -61,6 +61,7 @@ const (
 	EMBED
 	AVOID
 	TEMPLATE
+	PARAM
 )
 
 var typeNames = map[Type]string{
@@ -100,6 +101,7 @@ var typeNames = map[Type]string{
 	EMBED:    "embed",
 	AVOID:    "avoid",
 	TEMPLATE: "template",
+	PARAM:    "param",
 }
 
 // String returns a human-readable name for the token type.
@@ -132,6 +134,7 @@ var keywords = map[string]Type{
 	"embed":    EMBED,
 	"avoid":    AVOID,
 	"template": TEMPLATE,
+	"param":    PARAM,
 }
 
 // LookupIdent returns the keyword Type if ident is a reserved keyword, or IDENT otherwise.

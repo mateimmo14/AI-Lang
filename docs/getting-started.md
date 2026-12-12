@@ -50,10 +50,39 @@ alang file.al -o custom.md     # Writes to exact path custom.md
 alang file.al -o build/        # Writes build/PROMPT.md (or build/<name>.md)
 alang file.al --out-dir build  # Writes build/PROMPT.md (or build/<name>.md)
 alang file.al --stdout         # Prints generated output to stdout without writing a file
+alang file.al --var svc=auth   # Override a declared 'param' value (repeatable)
+alang file.al --verify-paths   # Verify context and target paths exist on disk
+alang file.al --stats          # Print step, embed, and token estimates
 alang file.al --strict         # Fails with exit code 1 if any warnings occur
 ```
 
 Flags may appear either before or after `<file.al>`.
+
+### Copy to Clipboard (`alang copy <file.al>`)
+
+Compiles `<file.al>` and copies the result directly to the system clipboard (`wl-copy`, `xclip`, `xsel`, or `pbcopy`):
+
+```sh
+alang copy examples/release_service.al --var service=billing
+alang copy examples/glob_project.al -f compact
+```
+
+### Token & Format Statistics (`alang stats <file.al>`)
+
+Prints step counts, embedded file sizes, and estimated token counts comparing `markdown`, `xml`, and `compact`:
+
+```sh
+alang stats examples/glob_project.al
+```
+
+### Freshness Diff (`alang diff <file.al>`)
+
+Compares the compiled output in memory against the existing output file on disk (exits `0` if up to date, `1` with a unified diff or missing notice if out of date):
+
+```sh
+alang diff examples/update_docs.al
+alang diff examples/release_service.al -o dist/ --var service=billing
+```
 
 ## Editor Support
 
@@ -72,10 +101,11 @@ man alang
 
 ### Validate (`alang check <file.al>`)
 
-Checks syntax, imports, `add()` targets, and semantic rules without writing an output file:
+Checks syntax, imports, `add()` targets, `param` overrides, and semantic rules without writing an output file:
 
 ```sh
 alang check examples/full_fusion.al
+alang check examples/full_fusion.al --verify-paths
 alang check examples/new_project.al --strict
 ```
 
