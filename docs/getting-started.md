@@ -1,0 +1,71 @@
+# Getting Started
+
+## Prerequisites
+
+- Go 1.24 or newer (AI-Lang uses the Go standard library only, with zero external dependencies).
+
+## Installation
+
+Build or install the `alang` binary from the repository root:
+
+```sh
+# Install into $GOPATH/bin (or $GOBIN)
+go install ./cmd/alang
+
+# Or build a local binary
+go build -o alang ./cmd/alang
+```
+
+Verify the installation:
+
+```sh
+alang version
+```
+
+## Quick Start
+
+Compile an `.al` file directly with `alang <file.al>`:
+
+```sh
+alang examples/http_server.al
+```
+
+By default, this writes `PROMPT.md` in the current working directory (or `<NAME>.md` if the `.al` file specifies `name "<NAME>"`).
+
+## CLI Commands & Flags
+
+### Compile (`alang <file.al>` or `alang build <file.al>`)
+
+```sh
+alang file.al                  # Writes PROMPT.md (or <name>.md)
+alang file.al -o custom.md     # Writes to exact path custom.md
+alang file.al --out-dir build  # Writes build/PROMPT.md (or build/<name>.md)
+alang file.al --stdout         # Prints Markdown to stdout without writing a file
+alang file.al --strict         # Fails with exit code 1 if any warnings occur
+```
+
+Flags may appear either before or after `<file.al>`.
+
+### Validate (`alang check <file.al>`)
+
+Checks syntax, imports, `add()` targets, and semantic rules without writing an output file:
+
+```sh
+alang check examples/full_fusion.al
+alang check examples/new_project.al --strict
+```
+
+### Scaffold (`alang init [file.al]`)
+
+Creates a starter `.al` file (defaults to `prompt.al`):
+
+```sh
+alang init main.al --type file --target main.go
+alang init plan.al --type run --name BUILD_PLAN
+```
+
+Options:
+- `--type <file|run>` — Target mode (default `file`)
+- `--target <path>` — Target file path when `--type=file` (default `main.go`)
+- `--name <NAME>` — Optional `name` directive
+- `--force` — Overwrite an existing file

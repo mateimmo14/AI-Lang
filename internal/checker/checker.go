@@ -1,0 +1,899 @@
+package checker
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"alang/internal/ast"
+	"alang/internal/parser"
+	"alang/internal/token"
+)
+
+// Diagnostic represents an error or warning produced during semantic checking.
+type Diagnostic struct {
+	Pos      token.Position
+	Severity string // "error" or "warning"
+	Message  string
+}
+
+func (d Diagnostic) String() string {
+	return fmt.Sprintf("%s: %s: %s", d.Pos, d.Severity, d.Message)
+}
+
+// FileLoader reads the contents of an .al file given its resolved path.
+type FileLoader func(path string) (string, error)
+
+// OSFileLoader reads files from the local filesystem.
+func OSFileLoader(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// ContextItem represents a file, symbol, or resource to inspect.
+type ContextItem struct {
+	Target string
+	Note   string
+}
+
+// ResolvedProgram is the checked intermediate representation ready for Markdown compilation.
+type ResolvedProgram struct {
+	SourceFile string
+	OutputName string
+	Mode       string // "file" or "run"
+	TargetFile string
+	Contexts   []ContextItem
+	Rules      []string
+	Items      []PlanItem
+}
+
+// PlanItem is a node in the ordered top-to-bottom execution plan.
+type PlanItem interface {
+	planItem()
+}
+
+// SectionItem groups items under a `function` or `step` heading.
+type SectionItem struct {
+	Kind  string // "function" or "step"
+	Name  string
+	Items []PlanItem
+}
+
+func (*SectionItem) planItem() {}
+
+// PromptStep represents an executed prompt instruction.
+type PromptStep struct {
+	Instruction  string
+	Further      string
+	Contexts     []string
+	Expectations []string
+}
+
+func (*PromptStep) planItem() {}
+
+// CodeStep represents a verbatim code snippet or block.
+type CodeStep struct {
+	Language string
+	Body     string
+}
+
+func (*CodeStep) planItem() {}
+
+// ContextStep represents an inline `context` directive inside a block.
+type ContextStep struct {
+	Target string
+	Note   string
+}
+
+func (*ContextStep) planItem() {}
+
+// RuleStep represents an inline `rule` directive inside a block.
+type RuleStep struct {
+	Text string
+}
+
+func (*RuleStep) planItem() {}
+
+// NoteStep represents an inline `note` directive.
+type NoteStep struct {
+	Text string
+}
+
+func (*NoteStep) planItem() {}
+
+// RunStep represents a shell command checkpoint (`run "..."`).
+type RunStep struct {
+	Command string
+}
+
+func (*RunStep) planItem() {}
+
+// VerifyStep represents a verification assertion (`verify "..."`).
+type VerifyStep struct {
+	Check string
+}
+
+func (*VerifyStep) planItem() {}
+
+// IfStep represents a conditional branch (`if ...: ... else: ...`).
+type IfStep struct {
+	Condition string
+	Then      []PlanItem
+	Else      []PlanItem
+}
+
+func (*IfStep) planItem() {}
+
+// ForStep represents an iterative instruction (`for ...: ...`).
+type ForStep struct {
+	Iterator string
+	Body     []PlanItem
+}
+
+func (*ForStep) planItem() {}
+
+// AddedFileItem embeds a file-typed .al compilation inside a `type run` program.
+type AddedFileItem struct {
+	SourceFile string
+	TargetFile string
+	Contexts   []ContextItem
+	Rules      []string
+	Items      []PlanItem
+}
+
+func (*AddedFileItem) planItem() {}
+
+// internal placeholder removed or materialized after checking
+type deferredPromptSlot struct {
+	decl *promptDecl
+	val  promptVal
+}
+
+func (*deferredPromptSlot) planItem() {}
+
+type promptDecl struct {
+	Name      string
+	Pos       token.Position
+	Proceeded bool
+}
+
+type value interface {
+	isValue()
+}
+
+type stringVal struct {
+	val string
+}
+
+func (stringVal) isValue() {}
+
+type promptVal struct {
+	instruction  string
+	contexts     []string
+	expectations []string
+	decl         *promptDecl
+}
+
+func (promptVal) isValue() {}
+
+type executedVal struct {
+	step PromptStep
+}
+
+func (executedVal) isValue() {}
+
+type scope struct {
+	parent *scope
+	vars   map[string]value
+}
+
+func newScope(parent *scope) *scope {
+	return &scope{parent: parent, vars: make(map[string]value)}
+}
+
+func (s *scope) lookup(name string) (value, bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if v, ok := cur.vars[name]; ok {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func (s *scope) set(name string, v value) {
+	s.vars[name] = v
+}
+
+// CheckFile reads, parses, and checks an .al file from disk.
+func CheckFile(entryPath string) (*ResolvedProgram, []Diagnostic) {
+	clean := filepath.Clean(entryPath)
+	src, err := OSFileLoader(clean)
+	if err != nil {
+		return nil, []Diagnostic{{
+			Pos:      token.Position{File: clean, Line: 1, Column: 1},
+			Severity: "error",
+			Message:  fmt.Sprintf("cannot read file: %v", err),
+		}}
+	}
+	return CheckSource(clean, src, OSFileLoader)
+}
+
+// CheckSource parses and checks an .al program starting from filePath and src,
+// resolving imports and `add()` targets using loader.
+func CheckSource(filePath, src string, loader FileLoader) (*ResolvedProgram, []Diagnostic) {
+	if loader == nil {
+		loader = OSFileLoader
+	}
+	c := &checker{
+		loader:      loader,
+		activeStack: []string{filepath.Clean(filePath)},
+		imported:    make(map[string]bool),
+		rootScope:   newScope(nil),
+	}
+	prog := c.checkEntry(filepath.Clean(filePath), src)
+	return prog, c.diags
+}
+
+type checker struct {
+	loader      FileLoader
+	activeStack []string
+	imported    map[string]bool
+	rootScope   *scope
+	diags       []Diagnostic
+	inFunction  bool
+}
+
+func (c *checker) errorAt(pos token.Position, format string, args ...any) {
+	c.diags = append(c.diags, Diagnostic{
+		Pos:      pos,
+		Severity: "error",
+		Message:  fmt.Sprintf(format, args...),
+	})
+}
+
+func (c *checker) warnAt(pos token.Position, format string, args ...any) {
+	c.diags = append(c.diags, Diagnostic{
+		Pos:      pos,
+		Severity: "warning",
+		Message:  fmt.Sprintf(format, args...),
+	})
+}
+
+func (c *checker) checkEntry(filePath, src string) *ResolvedProgram {
+	astProg, parseErrs := parser.Parse(filePath, src)
+	for _, pe := range parseErrs {
+		c.errorAt(pe.Pos, "%s", pe.Message)
+	}
+	if astProg == nil {
+		return &ResolvedProgram{SourceFile: filePath, OutputName: "PROMPT"}
+	}
+
+	resolved := &ResolvedProgram{
+		SourceFile: filePath,
+		OutputName: "PROMPT",
+	}
+
+	// Pre-scan top-level `type` and `name` directives so Mode is known before checking blocks.
+	var seenType, seenName bool
+	for _, stmt := range astProg.Stmts {
+		switch s := stmt.(type) {
+		case *ast.TypeStmt:
+			if seenType {
+				c.errorAt(s.Position, "duplicate 'type' directive")
+				continue
+			}
+			seenType = true
+			resolved.Mode = s.Mode
+		case *ast.NameStmt:
+			if seenName {
+				c.errorAt(s.Position, "duplicate 'name' directive")
+				continue
+			}
+			seenName = true
+		}
+	}
+
+	if !seenType {
+		c.errorAt(token.Position{File: filePath, Line: 1, Column: 1}, "missing required 'type' directive (expected 'type file \"<target>\"' or 'type run')")
+	}
+
+	resolved.Items = c.checkStmtList(astProg.Stmts, c.rootScope, resolved, filePath, false, false)
+	resolved.Items = c.finalizeDeferredPrompts(resolved.Items)
+	return resolved
+}
+
+func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedProgram, curFile string, inBlock bool, isImport bool) []PlanItem {
+	var items []PlanItem
+
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.NameStmt:
+			if inBlock {
+				c.errorAt(s.Position, "'name' directive is only allowed at the top level")
+			} else if isImport {
+				c.warnAt(s.Position, "ignoring 'name' directive inside imported file")
+			} else {
+				nameVal, ok := c.evalString(s.Value, sc)
+				if ok {
+					if strings.TrimSpace(nameVal) == "" {
+						c.errorAt(s.Position, "'name' requires a non-empty output name")
+					} else {
+						resolved.OutputName = nameVal
+					}
+				}
+			}
+
+		case *ast.TypeStmt:
+			if inBlock {
+				c.errorAt(s.Position, "'type' directive is only allowed at the top level")
+			} else if isImport {
+				c.warnAt(s.Position, "ignoring 'type' directive inside imported file")
+			} else if s.Mode == "file" && resolved.TargetFile == "" {
+				target, ok := c.evalString(s.Target, sc)
+				if ok {
+					if strings.TrimSpace(target) == "" {
+						c.errorAt(s.Position, "'type file' requires a non-empty target path")
+					} else {
+						resolved.TargetFile = target
+					}
+				}
+			}
+
+		case *ast.ImportStmt:
+			if inBlock {
+				c.errorAt(s.Position, "'import' is only allowed at the top level")
+				continue
+			}
+			c.handleImport(s, sc, resolved, curFile)
+
+		case *ast.AddStmt:
+			if resolved.Mode != "run" {
+				c.errorAt(s.Position, "add() is only allowed when type is \"run\"")
+				continue
+			}
+			if isImport {
+				c.errorAt(s.Position, "add() cannot be called from an imported module")
+				continue
+			}
+			added := c.handleAdd(s, sc, curFile)
+			if added != nil {
+				items = append(items, added)
+			}
+
+		case *ast.ContextStmt:
+			target, ok := c.evalString(s.Target, sc)
+			if !ok {
+				continue
+			}
+			var note string
+			if s.Note != nil {
+				note, ok = c.evalString(s.Note, sc)
+				if !ok {
+					continue
+				}
+			}
+			if !inBlock {
+				resolved.Contexts = append(resolved.Contexts, ContextItem{Target: target, Note: note})
+			} else {
+				items = append(items, &ContextStep{Target: target, Note: note})
+			}
+
+		case *ast.RuleStmt:
+			text, ok := c.evalString(s.Text, sc)
+			if !ok {
+				continue
+			}
+			if !inBlock {
+				resolved.Rules = append(resolved.Rules, text)
+			} else {
+				items = append(items, &RuleStep{Text: text})
+			}
+
+		case *ast.NoteStmt:
+			text, ok := c.evalString(s.Text, sc)
+			if !ok {
+				continue
+			}
+			if !isImport {
+				items = append(items, &NoteStep{Text: text})
+			}
+
+		case *ast.RunStmt:
+			cmd, ok := c.evalString(s.Command, sc)
+			if !ok {
+				continue
+			}
+			if !isImport {
+				items = append(items, &RunStep{Command: cmd})
+			}
+
+		case *ast.VerifyStmt:
+			chk, ok := c.evalString(s.Check, sc)
+			if !ok {
+				continue
+			}
+			if !isImport {
+				items = append(items, &VerifyStep{Check: chk})
+			}
+
+		case *ast.CodeStmt:
+			var lang string
+			if s.Language != nil {
+				var ok bool
+				lang, ok = c.evalString(s.Language, sc)
+				if !ok {
+					continue
+				}
+			}
+			if strings.TrimSpace(s.Body) == "" {
+				c.errorAt(s.Position, "code block body cannot be empty")
+				continue
+			}
+			if !isImport {
+				items = append(items, &CodeStep{Language: lang, Body: s.Body})
+			}
+
+		case *ast.FunctionStmt:
+			if resolved.Mode == "run" {
+				c.errorAt(s.Position, "functions are not allowed when type is \"run\"; use 'step \"<title>\":' to group steps instead")
+				continue
+			}
+			if c.inFunction {
+				c.errorAt(s.Position, "nested 'function' blocks are not allowed")
+				continue
+			}
+			c.inFunction = true
+			fnScope := newScope(sc)
+			body := c.checkStmtList(s.Body, fnScope, resolved, curFile, true, isImport)
+			c.inFunction = false
+			if !isImport {
+				items = append(items, &SectionItem{Kind: "function", Name: s.Name, Items: body})
+			}
+
+		case *ast.StepStmt:
+			title, ok := c.evalString(s.Title, sc)
+			if !ok {
+				continue
+			}
+			stepScope := newScope(sc)
+			body := c.checkStmtList(s.Body, stepScope, resolved, curFile, true, isImport)
+			if !isImport {
+				items = append(items, &SectionItem{Kind: "step", Name: title, Items: body})
+			}
+
+		case *ast.IfStmt:
+			cond, ok := c.evalString(s.Condition, sc)
+			if !ok {
+				continue
+			}
+			thenScope := newScope(sc)
+			thenItems := c.checkStmtList(s.Then, thenScope, resolved, curFile, true, isImport)
+			var elseItems []PlanItem
+			if len(s.Else) > 0 {
+				elseScope := newScope(sc)
+				elseItems = c.checkStmtList(s.Else, elseScope, resolved, curFile, true, isImport)
+			}
+			if !isImport {
+				items = append(items, &IfStep{Condition: cond, Then: thenItems, Else: elseItems})
+			}
+
+		case *ast.ForStmt:
+			iter, ok := c.evalString(s.Iterator, sc)
+			if !ok {
+				continue
+			}
+			forScope := newScope(sc)
+			body := c.checkStmtList(s.Body, forScope, resolved, curFile, true, isImport)
+			if !isImport {
+				items = append(items, &ForStep{Iterator: iter, Body: body})
+			}
+
+		case *ast.AssignStmt:
+			val, ok := c.evalExpr(s.Value, sc)
+			if !ok {
+				continue
+			}
+			switch v := val.(type) {
+			case executedVal:
+				c.errorAt(s.Position, ".proceed() executes a prompt and cannot be assigned to %q", s.Name)
+			case promptVal:
+				if !isImport {
+					decl := &promptDecl{Name: s.Name, Pos: s.Position}
+					v.decl = decl
+					sc.set(s.Name, v)
+					items = append(items, &deferredPromptSlot{decl: decl, val: v})
+				} else {
+					v.decl = nil
+					sc.set(s.Name, v)
+				}
+			default:
+				sc.set(s.Name, v)
+			}
+
+		case *ast.ExprStmt:
+			val, ok := c.evalExpr(s.Expr, sc)
+			if !ok {
+				continue
+			}
+			if isImport {
+				continue
+			}
+			switch v := val.(type) {
+			case executedVal:
+				step := v.step
+				items = append(items, &step)
+			case promptVal:
+				if v.decl != nil {
+					v.decl.Proceeded = true
+				}
+				items = append(items, &PromptStep{
+					Instruction:  v.instruction,
+					Contexts:     append([]string(nil), v.contexts...),
+					Expectations: append([]string(nil), v.expectations...),
+				})
+			case stringVal:
+				c.warnAt(s.Position, "standalone string expression has no effect; use note, rule, or prompt()")
+			}
+		}
+	}
+
+	return items
+}
+
+func (c *checker) handleImport(stmt *ast.ImportStmt, sc *scope, resolved *ResolvedProgram, curFile string) {
+	if strings.TrimSpace(stmt.Path) == "" {
+		c.errorAt(stmt.Position, "import path cannot be empty")
+		return
+	}
+	var targetPath string
+	if filepath.IsAbs(stmt.Path) {
+		targetPath = filepath.Clean(stmt.Path)
+	} else {
+		targetPath = filepath.Clean(filepath.Join(filepath.Dir(curFile), stmt.Path))
+	}
+
+	if c.inActiveStack(targetPath) {
+		cycle := append(append([]string(nil), c.activeStack...), targetPath)
+		c.errorAt(stmt.Position, "circular import detected: %s", strings.Join(cycle, " -> "))
+		return
+	}
+	if c.imported[targetPath] {
+		return
+	}
+
+	src, err := c.loader(targetPath)
+	if err != nil {
+		c.errorAt(stmt.Position, "cannot import %q: %v", stmt.Path, err)
+		return
+	}
+
+	astProg, parseErrs := parser.Parse(targetPath, src)
+	for _, pe := range parseErrs {
+		c.errorAt(pe.Pos, "%s", pe.Message)
+	}
+	if astProg == nil {
+		return
+	}
+
+	c.imported[targetPath] = true
+	c.activeStack = append(c.activeStack, targetPath)
+	defer func() {
+		c.activeStack = c.activeStack[:len(c.activeStack)-1]
+	}()
+
+	c.checkStmtList(astProg.Stmts, sc, resolved, targetPath, false, true)
+}
+
+func (c *checker) handleAdd(stmt *ast.AddStmt, sc *scope, curFile string) *AddedFileItem {
+	rawPath, ok := c.evalString(stmt.Path, sc)
+	if !ok {
+		return nil
+	}
+	if strings.TrimSpace(rawPath) == "" {
+		c.errorAt(stmt.Position, "add() requires a non-empty file path")
+		return nil
+	}
+
+	var targetPath string
+	if filepath.IsAbs(rawPath) {
+		targetPath = filepath.Clean(rawPath)
+	} else {
+		targetPath = filepath.Clean(filepath.Join(filepath.Dir(curFile), rawPath))
+	}
+	if c.inActiveStack(targetPath) {
+		cycle := append(append([]string(nil), c.activeStack...), targetPath)
+		c.errorAt(stmt.Position, "circular add() reference detected: %s", strings.Join(cycle, " -> "))
+		return nil
+	}
+
+	src, err := c.loader(targetPath)
+	if err != nil {
+		c.errorAt(stmt.Position, "cannot add %q: %v", rawPath, err)
+		return nil
+	}
+
+	child := &checker{
+		loader:      c.loader,
+		activeStack: append(append([]string(nil), c.activeStack...), targetPath),
+		imported:    make(map[string]bool),
+		rootScope:   newScope(nil),
+	}
+	childProg := child.checkEntry(targetPath, src)
+	c.diags = append(c.diags, child.diags...)
+
+	if childProg.Mode != "file" || childProg.TargetFile == "" {
+		modeLabel := childProg.Mode
+		if modeLabel == "" {
+			modeLabel = "unspecified"
+		}
+		c.errorAt(stmt.Position, "add(%q) requires a file of type \"file\", but %q has type %q", rawPath, rawPath, modeLabel)
+		return nil
+	}
+
+	return &AddedFileItem{
+		SourceFile: targetPath,
+		TargetFile: childProg.TargetFile,
+		Contexts:   childProg.Contexts,
+		Rules:      childProg.Rules,
+		Items:      childProg.Items,
+	}
+}
+
+func (c *checker) inActiveStack(path string) bool {
+	for _, p := range c.activeStack {
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *checker) finalizeDeferredPrompts(items []PlanItem) []PlanItem {
+	out := make([]PlanItem, 0, len(items))
+	for _, item := range items {
+		switch it := item.(type) {
+		case *deferredPromptSlot:
+			if it.decl.Proceeded {
+				continue
+			}
+			c.warnAt(it.decl.Pos, "prompt %q was declared without calling .proceed(); emitting it in-place (call %s.proceed() to control placement, or use --strict)", it.decl.Name, it.decl.Name)
+			out = append(out, &PromptStep{
+				Instruction:  it.val.instruction,
+				Contexts:     append([]string(nil), it.val.contexts...),
+				Expectations: append([]string(nil), it.val.expectations...),
+			})
+		case *SectionItem:
+			it.Items = c.finalizeDeferredPrompts(it.Items)
+			out = append(out, it)
+		case *IfStep:
+			it.Then = c.finalizeDeferredPrompts(it.Then)
+			it.Else = c.finalizeDeferredPrompts(it.Else)
+			out = append(out, it)
+		case *ForStep:
+			it.Body = c.finalizeDeferredPrompts(it.Body)
+			out = append(out, it)
+		default:
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (c *checker) evalString(expr ast.Expr, sc *scope) (string, bool) {
+	v, ok := c.evalExpr(expr, sc)
+	if !ok {
+		return "", false
+	}
+	sv, ok := v.(stringVal)
+	if !ok {
+		c.errorAt(expr.Pos(), "expected a string expression")
+		return "", false
+	}
+	return sv.val, true
+}
+
+func (c *checker) evalExpr(expr ast.Expr, sc *scope) (value, bool) {
+	switch e := expr.(type) {
+	case *ast.StringLit:
+		s, ok := c.interpolate(e.Position, e.Value, sc)
+		if !ok {
+			return nil, false
+		}
+		return stringVal{val: s}, true
+
+	case *ast.IdentExpr:
+		v, ok := sc.lookup(e.Name)
+		if !ok {
+			c.errorAt(e.Position, "undefined identifier %q", e.Name)
+			return nil, false
+		}
+		return v, true
+
+	case *ast.PromptExpr:
+		text, ok := c.evalString(e.Text, sc)
+		if !ok {
+			return nil, false
+		}
+		if strings.TrimSpace(text) == "" {
+			c.errorAt(e.Position, "prompt() instruction cannot be empty")
+			return nil, false
+		}
+		return promptVal{instruction: text}, true
+
+	case *ast.ConcatExpr:
+		left, ok := c.evalString(e.Left, sc)
+		if !ok {
+			return nil, false
+		}
+		right, ok := c.evalString(e.Right, sc)
+		if !ok {
+			return nil, false
+		}
+		return stringVal{val: left + right}, true
+
+	case *ast.MethodCallExpr:
+		recv, ok := c.evalExpr(e.Receiver, sc)
+		if !ok {
+			return nil, false
+		}
+		pv, ok := recv.(promptVal)
+		if !ok {
+			c.errorAt(e.Position, "cannot call .%s() on a non-prompt value", e.Method)
+			return nil, false
+		}
+		return c.evalPromptMethod(pv, e, sc)
+
+	default:
+		c.errorAt(expr.Pos(), "unsupported expression")
+		return nil, false
+	}
+}
+
+func (c *checker) evalPromptMethod(pv promptVal, call *ast.MethodCallExpr, sc *scope) (value, bool) {
+	switch call.Method {
+	case "with":
+		if len(call.Args) == 0 {
+			c.errorAt(call.Position, ".with() requires at least 1 context string argument")
+			return nil, false
+		}
+		contexts := append([]string(nil), pv.contexts...)
+		for _, arg := range call.Args {
+			s, ok := c.evalString(arg, sc)
+			if !ok {
+				return nil, false
+			}
+			contexts = append(contexts, s)
+		}
+		return promptVal{
+			instruction:  pv.instruction,
+			contexts:     contexts,
+			expectations: append([]string(nil), pv.expectations...),
+			decl:         pv.decl,
+		}, true
+
+	case "expect":
+		if len(call.Args) != 1 {
+			c.errorAt(call.Position, ".expect() requires exactly 1 string argument, got %d", len(call.Args))
+			return nil, false
+		}
+		s, ok := c.evalString(call.Args[0], sc)
+		if !ok {
+			return nil, false
+		}
+		exps := append([]string(nil), pv.expectations...)
+		exps = append(exps, s)
+		return promptVal{
+			instruction:  pv.instruction,
+			contexts:     append([]string(nil), pv.contexts...),
+			expectations: exps,
+			decl:         pv.decl,
+		}, true
+
+	case "proceed":
+		if len(call.Args) > 1 {
+			c.errorAt(call.Position, ".proceed() accepts at most 1 argument, got %d", len(call.Args))
+			return nil, false
+		}
+		var further string
+		if len(call.Args) == 1 {
+			var ok bool
+			further, ok = c.evalString(call.Args[0], sc)
+			if !ok {
+				return nil, false
+			}
+		}
+		if pv.decl != nil {
+			pv.decl.Proceeded = true
+		}
+		return executedVal{
+			step: PromptStep{
+				Instruction:  pv.instruction,
+				Further:      further,
+				Contexts:     append([]string(nil), pv.contexts...),
+				Expectations: append([]string(nil), pv.expectations...),
+			},
+		}, true
+
+	default:
+		c.errorAt(call.Position, "unknown prompt method .%s()", call.Method)
+		return nil, false
+	}
+}
+
+func (c *checker) interpolate(pos token.Position, raw string, sc *scope) (string, bool) {
+	if !strings.Contains(raw, "$") {
+		return raw, true
+	}
+
+	var sb strings.Builder
+	i := 0
+	for i < len(raw) {
+		// Escaped \${ -> literal ${
+		if i+2 < len(raw) && raw[i] == '\\' && raw[i+1] == '$' && raw[i+2] == '{' {
+			sb.WriteString("${")
+			i += 3
+			continue
+		}
+		if i+1 < len(raw) && raw[i] == '$' && raw[i+1] == '{' {
+			end := strings.IndexByte(raw[i+2:], '}')
+			if end == -1 {
+				c.errorAt(pos, "unclosed '${' interpolation in string")
+				return "", false
+			}
+			ident := raw[i+2 : i+2+end]
+			if !isValidIdent(ident) {
+				c.errorAt(pos, "invalid variable name %q in string interpolation", ident)
+				return "", false
+			}
+			val, ok := sc.lookup(ident)
+			if !ok {
+				c.errorAt(pos, "undefined variable %q in string interpolation", ident)
+				return "", false
+			}
+			sv, ok := val.(stringVal)
+			if !ok {
+				c.errorAt(pos, "cannot interpolate non-string variable %q into string", ident)
+				return "", false
+			}
+			sb.WriteString(sv.val)
+			i = i + 2 + end + 1
+			continue
+		}
+		sb.WriteByte(raw[i])
+		i++
+	}
+	return sb.String(), true
+}
+
+func isValidIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for idx, r := range s {
+		if idx == 0 {
+			if r != '_' && !unicode.IsLetter(r) {
+				return false
+			}
+		} else {
+			if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// HasErrors returns true if any diagnostic has severity "error".
+func HasErrors(diags []Diagnostic) bool {
+	for _, d := range diags {
+		if d.Severity == "error" {
+			return true
+		}
+	}
+	return false
+}

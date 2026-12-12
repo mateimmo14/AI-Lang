@@ -1,0 +1,3 @@
+type run # the run type just feeds the instructions to the model, functions are NOT allowed when the type is run...
+
+setup_project = prompt("Make a Git project...") #used to start up projects from a main idea or edit multiple models at once, giving the model more freedom

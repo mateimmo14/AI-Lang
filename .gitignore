@@ -1,0 +1,15 @@
+# Compiled binaries
+/alang
+/alang.exe
+/ailang
+/ailang.exe
+
+# Test & coverage artifacts
+*.out
+*.test
+
+# OS & editor files
+.DS_Store
+*.swp
+*.swo
+*~
