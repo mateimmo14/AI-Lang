@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" width="1160" height="540" role="img" aria-label="AI-Lang side-by-side preview: users_api.al compiled into PROMPT.md">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect width="1160" height="540" rx="16" fill="url(#bg)"/>
+
+  <!-- Left window: users_api.al -->
+  <rect x="20" y="24" width="480" height="492" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="20" y="24" width="480" height="36" rx="12" fill="#1e293b"/>
+  <rect x="20" y="48" width="480" height="12" fill="#1e293b"/>
+  <circle cx="40" cy="42" r="5" fill="#ef4444"/>
+  <circle cx="58" cy="42" r="5" fill="#f59e0b"/>
+  <circle cx="76" cy="42" r="5" fill="#22c55e"/>
+  <text x="98" y="46" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="600">users_api.al</text>
+
+  <!-- Left code lines -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" xml:space="preserve">
+    <text x="36" y="88"><tspan fill="#c084fc">type new file</tspan> <tspan fill="#86efac">"internal/users/handler.go"</tspan></text>
+    <text x="36" y="114"><tspan fill="#c084fc">embed</tspan> <tspan fill="#86efac">"schema.sql"</tspan> <tspan fill="#c084fc">as</tspan> <tspan fill="#86efac">"Users schema"</tspan></text>
+    <text x="36" y="140"><tspan fill="#f87171">avoid</tspan> <tspan fill="#86efac">"Do not expose SQL errors"</tspan></text>
+
+    <text x="36" y="176"><tspan fill="#38bdf8">template</tspan> <tspan fill="#fbbf24">endpoint</tspan><tspan fill="#94a3b8">(</tspan><tspan fill="#e2e8f0">method, path, action</tspan><tspan fill="#94a3b8">):</tspan></text>
+    <text x="54" y="200"><tspan fill="#60a5fa">prompt</tspan><tspan fill="#94a3b8">(</tspan><tspan fill="#86efac">"Add </tspan><tspan fill="#f472b6">${method}</tspan> <tspan fill="#f472b6">${path}</tspan><tspan fill="#86efac"> handler"</tspan><tspan fill="#94a3b8">).</tspan><tspan fill="#34d399">proceed</tspan><tspan fill="#94a3b8">()</tspan></text>
+    <text x="54" y="224"><tspan fill="#c084fc">verify</tspan> <tspan fill="#86efac">"</tspan><tspan fill="#f472b6">${method} ${path}</tspan><tspan fill="#86efac"> returns JSON"</tspan></text>
+
+    <text x="36" y="260"><tspan fill="#38bdf8">function</tspan> <tspan fill="#fbbf24">RegisterRoutes</tspan><tspan fill="#94a3b8">:</tspan></text>
+    <text x="54" y="284"><tspan fill="#fbbf24">endpoint</tspan><tspan fill="#94a3b8">(</tspan><tspan fill="#86efac">"GET"</tspan><tspan fill="#94a3b8">, </tspan><tspan fill="#86efac">"/users"</tspan><tspan fill="#94a3b8">, </tspan><tspan fill="#86efac">"list"</tspan><tspan fill="#94a3b8">)</tspan></text>
+    <text x="54" y="308"><tspan fill="#fbbf24">endpoint</tspan><tspan fill="#94a3b8">(</tspan><tspan fill="#86efac">"POST"</tspan><tspan fill="#94a3b8">, </tspan><tspan fill="#86efac">"/users"</tspan><tspan fill="#94a3b8">, </tspan><tspan fill="#86efac">"create"</tspan><tspan fill="#94a3b8">)</tspan></text>
+    <text x="54" y="332"><tspan fill="#c084fc">run</tspan> <tspan fill="#86efac">"go test ./..."</tspan></text>
+
+    <text x="36" y="376" fill="#64748b"># Compile-time checks:</text>
+    <text x="36" y="398" fill="#64748b"># - validates embed files &amp; template arity</text>
+    <text x="36" y="420" fill="#64748b"># - interpolates ${vars}, keeps {json} safe</text>
+    <text x="36" y="442" fill="#64748b"># - outputs markdown, xml, or compact</text>
+    <text x="36" y="486" fill="#94a3b8">$ <tspan fill="#e2e8f0">alang users_api.al</tspan></text>
+  </g>
+
+  <!-- Center compile badge -->
+  <line x1="500" y1="264" x2="660" y2="264" stroke="#334155" stroke-width="2" stroke-dasharray="4 4"/>
+  <rect x="512" y="246" width="136" height="36" rx="18" fill="url(#pill)" stroke="#93c5fd" stroke-width="1"/>
+  <text x="580" y="268" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700">alang -&gt; .md</text>
+
+  <!-- Right window: PROMPT.md -->
+  <rect x="660" y="24" width="480" height="492" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="660" y="24" width="480" height="36" rx="12" fill="#1e293b"/>
+  <rect x="660" y="48" width="480" height="12" fill="#1e293b"/>
+  <circle cx="680" cy="42" r="5" fill="#ef4444"/>
+  <circle cx="698" cy="42" r="5" fill="#f59e0b"/>
+  <circle cx="716" cy="42" r="5" fill="#22c55e"/>
+  <text x="738" y="46" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="600">PROMPT.md (top-to-bottom execution sheet)</text>
+
+  <!-- Right output lines -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" xml:space="preserve">
+    <text x="676" y="86" fill="#38bdf8" font-weight="700"># Execution Sheet: PROMPT</text>
+    <text x="676" y="106" fill="#cbd5e1">- <tspan fill="#e2e8f0" font-weight="700">Mode:</tspan> File (`internal/users/handler.go` — new)</text>
+
+    <text x="676" y="136" fill="#c084fc" font-weight="700">## Embedded Reference Files</text>
+    <text x="676" y="156" fill="#94a3b8">### `schema.sql` — Users schema</text>
+    <text x="676" y="174" fill="#86efac">CREATE TABLE IF NOT EXISTS users (...);</text>
+
+    <text x="676" y="204" fill="#f87171" font-weight="700">## Do Not</text>
+    <text x="676" y="222" fill="#fca5a5">- Do not expose SQL errors</text>
+
+    <text x="676" y="252" fill="#fbbf24" font-weight="700">### Function: `RegisterRoutes`</text>
+    <text x="676" y="274" fill="#60a5fa" font-weight="700">#### Step 1</text>
+    <text x="676" y="292" fill="#e2e8f0">Add GET /users handler</text>
+    <text x="676" y="314" fill="#60a5fa" font-weight="700">#### Step 2 — Verify</text>
+    <text x="676" y="332" fill="#cbd5e1">- [ ] GET /users returns JSON</text>
+    <text x="676" y="354" fill="#60a5fa" font-weight="700">#### Step 3</text>
+    <text x="676" y="372" fill="#e2e8f0">Add POST /users handler</text>
+    <text x="676" y="394" fill="#60a5fa" font-weight="700">#### Step 4 — Verify / Step 5 — Run `go test ./...`</text>
+
+    <text x="676" y="428" fill="#34d399" font-weight="700">## Final Checklist</text>
+    <text x="676" y="448" fill="#cbd5e1">- [ ] Completed all 5 steps in top-to-bottom order.</text>
+    <text x="676" y="468" fill="#cbd5e1">- [ ] Command passes cleanly: `go test ./...`</text>
+    <text x="676" y="488" fill="#cbd5e1">- [ ] GET /users &amp; POST /users return JSON</text>
+  </g>
+</svg>

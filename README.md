@@ -1,8 +1,10 @@
 # AI-Lang (`alang`)
 
-**AI-Lang** is a language and zero-dependency Go compiler (`alang`) that fuses **real software engineering structure** with **vibe coding**.
+> **Makefile for `PROMPT.md`** — A zero-dependency Go compiler that turns modular `.al` specs (imports, templates, verbatim code blocks, rules, and checks) into deterministic, top-to-bottom Markdown / XML execution sheets for AI coding agents.
 
-You write clean, indentation-scoped `.al` specs combining natural-language `prompt(...)` directives with target file modes, inline context & embedded reference files, hard rules & negative constraints, verbatim `code` blocks, parameterized `template` blocks, control flow, and verification gates. `alang` compiles them into deterministic, **top-to-bottom** execution sheets (`PROMPT.md`, `<NAME>.md`, `.xml`, or compact format) that AI coding agents follow step by step.
+![AI-Lang side-by-side preview](docs/assets/preview.svg)
+
+You write clean, indentation-scoped `.al` specs combining natural-language `prompt(...)` directives with target file modes, inline context & embedded reference files, hard rules & negative constraints (`avoid`), verbatim `code` blocks, parameterized `template` blocks, control flow, and verification gates. `alang` compiles them into structured **top-to-bottom** execution sheets (`PROMPT.md`, `<NAME>.md`, `.xml`, or compact format).
 
 ---
 
@@ -177,3 +179,9 @@ Full documentation lives in [docs/](docs/README.md) and [man/man1/alang.1](man/m
 - [Built-ins & Blocks](docs/builtins-and-blocks.md)
 - [Output Formats (`markdown`, `xml`, `compact`)](docs/output-format.md)
 - [Examples & Patterns](docs/examples.md)
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
