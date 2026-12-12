@@ -1,0 +1,241 @@
+.TH ALANG 1 "2026-12-12" "alang v0.2.0" "AI-Lang Manual"
+.SH NAME
+alang \- compile AI-Lang (.al) files into top-to-bottom agent execution sheets
+.SH SYNOPSIS
+.B alang
+.I file.al
+[\fIoptions\fR]
+.br
+.B alang build
+.I file.al
+[\fIoptions\fR]
+.br
+.B alang check
+.I file.al
+[\fB\-\-strict\fR]
+.br
+.B alang init
+[\fIfile.al\fR]
+[\fB\-\-type\fR \fIfile\fR|\fIrun\fR]
+[\fB\-\-target\fR \fIpath\fR]
+[\fB\-\-name\fR \fINAME\fR]
+[\fB\-\-force\fR]
+.br
+.B alang version
+.br
+.B alang help
+.SH DESCRIPTION
+.B alang
+compiles AI-Lang (\fI.al\fR) source files into deterministic, top-to-bottom
+execution sheets (\fIPROMPT.md\fR or \fI<NAME>.md\fR by default) for AI coding
+agents.
+AI-Lang combines structured software engineering primitives (target files,
+context references, inline file embedding, invariant rules, negative constraints,
+verbatim code blocks, parameterized templates, and verification gates) with
+natural-language \fBprompt()\fR instructions.
+.SH COMMANDS
+.TP
+.B \fIfile.al\fR [options]
+Shorthand for \fBalang build\fR \fIfile.al\fR. Flags may appear either before
+or after \fIfile.al\fR.
+.TP
+.B build \fIfile.al\fR [options]
+Lexes, parses, validates, and compiles \fIfile.al\fR and its \fBimport\fR/\fBadd()\fR
+dependencies into the chosen output format.
+.TP
+.B check \fIfile.al\fR [\fB\-\-strict\fR]
+Validates syntax, imports, \fBadd()\fR targets, \fBembed\fR paths, and semantic
+rules without writing an output file. Prints a summary with the target output
+filename and step count.
+.TP
+.B init [\fIfile.al\fR] [options]
+Scaffolds a starter \fI.al\fR file (defaults to \fIprompt.al\fR). Fails if the
+target file already exists unless \fB\-\-force\fR is given.
+.TP
+.B version
+Prints the \fBalang\fR version (\fBalang v0.2.0\fR).
+.TP
+.B help
+Displays concise CLI usage information.
+.SH OPTIONS
+.SS Build Options
+.TP
+.BR \-f ", " \-\-format " " \fIformat\fR
+Select output format: \fBmarkdown\fR (default), \fBxml\fR, or \fBcompact\fR.
+.TP
+.BR \-o " " \fIpath\fR
+Write output to exact file \fIpath\fR.
+.TP
+.BR \-\-out\-dir " " \fIdir\fR
+Write output inside directory \fIdir\fR (default: current directory).
+.TP
+.B \-\-stdout
+Print generated output to standard output instead of writing a file.
+.TP
+.B \-\-strict
+Treat warnings (such as prompt variables declared without calling
+\fB.proceed()\fR) as fatal errors.
+.SS Init Options
+.TP
+.BR \-\-type " " \fIfile\fR|\fIrun\fR
+Target mode for the scaffolded file (default: \fBfile\fR).
+.TP
+.BR \-\-target " " \fIpath\fR
+Target file path when \fB\-\-type=file\fR (default: \fImain.go\fR).
+.TP
+.BR \-\-name " " \fINAME\fR
+Optional output name directive (for example \fBUPDATE_DOCS\fR).
+.TP
+.B \-\-force
+Overwrite the destination \fI.al\fR file if it already exists.
+.SH LANGUAGE OVERVIEW
+AI-Lang uses Python-style indentation (4 spaces recommended), \fB#\fR line
+comments, single/double/triple-quoted strings, and \fB${var}\fR string
+interpolation (use \fB\\${var}\fR to emit a literal \fB${var}\fR).
+.SS Top-Level Directives
+.TP
+.B type file "\fIpath\fR"
+Targets a single file. Supports \fBfunction\fR and \fBstep\fR blocks.
+May also specify intent: \fBtype new file "\fIpath\fB"\fR (create from scratch)
+or \fBtype edit file "\fIpath\fB"\fR (surgical edit preserving unrelated code).
+.TP
+.B type run
+Targets a multi-file or repository-wide task. \fBfunction\fR blocks are
+disallowed; use \fBstep "\fItitle\fB":\fR instead. Allows \fBadd()\fR.
+.TP
+.B name "\fINAME\fR"
+Sets the output filename to \fI<NAME>.md\fR (or \fI<NAME>.xml\fR with
+\fB\-\-format xml\fR) instead of \fIPROMPT.md\fR.
+.TP
+.B import "\fImodule.al\fR"
+Imports variables, \fBcontext\fR, \fBembed\fR, \fBrule\fR, \fBavoid\fR,
+\fBtemplate\fR definitions, and reusable \fBprompt\fR declarations from another
+\fI.al\fR file.
+.TP
+.B add("\fIfile.al\fR")
+Allowed only when \fBtype\fR is \fBrun\fR. Compiles and embeds one or more
+\fBtype file\fR specifications in place (supports glob patterns such as
+\fBadd("specs/*.al")\fR in sorted order).
+.SS Prompts & Methods
+.TP
+.B prompt("\fIinstruction\fR")
+Creates a prompt value. Assign to a variable for deferred placement via
+\fBp.proceed([further])\fR, or execute immediately via
+\fBprompt("...").proceed()\fR.
+.TP
+.B .with(\fIctx1\fR, ...)
+Attaches additional context paths or hints to a prompt invocation without
+mutating the base prompt variable.
+.TP
+.B .expect("\fIoutcome\fR")
+Attaches an acceptance criterion to a prompt invocation.
+.TP
+.B .proceed(["\fIfurther\fR"])
+Schedules the prompt at the current position in the execution plan with optional
+further algorithm instructions.
+.SS Blocks & Real-Coding Directives
+.TP
+.B function \fIname\fR:
+Parameterless orientation block for \fBtype file\fR (supports dotted names such
+as \fBServer.Start\fR).
+.TP
+.B step "\fItitle\fR":
+Named phase heading valid in both \fBtype file\fR and \fBtype run\fR.
+.TP
+.B template \fIname\fR(\fIp1\fR, \fIp2\fR, ...):
+Defines a reusable parameterized block at the top level. Calling
+\fIname(a1, a2)\fR expands its body inline with parameters bound as variables.
+.TP
+.B if "\fIcondition\fR": / else:
+Conditional branching rendered cleanly within top-to-bottom steps.
+.TP
+.B for "\fIiterator\fR":
+Structured iteration over files, endpoints, or models.
+.TP
+.B context "\fItarget\fR" [as "\fInote\fR"]
+Directs the agent to read a file or directory before acting.
+.TP
+.B embed "\fIpath\fR" [as "\fInote\fR"]
+Reads \fIpath\fR at compile time and injects its contents inline in a fenced
+code block.
+.TP
+.B rule "\fItext\fR"
+States a positive invariant or requirement (top-level or block-scoped).
+.TP
+.B avoid "\fIconstraint\fR"
+States an explicit negative constraint ("Do Not").
+.TP
+.B code [\fI"lang"\fR]:
+Captures an indented block of verbatim target-language code without
+interpolation or AI-Lang tokenization.
+.TP
+.B run "\fIcommand\fR"
+Adds a shell command execution gate and records it in the Final Checklist.
+.TP
+.B verify "\fIcheck\fR"
+Adds an inline verification checkbox and records it in the Final Checklist.
+.TP
+.B note "\fItext\fR"
+Adds an explanatory callout without incrementing the step counter.
+.SH OUTPUT FORMATS
+.TP
+.B markdown
+Default format producing \fIPROMPT.md\fR (or \fI<NAME>.md\fR) with sequential
+\fBStep 1..N\fR headings, fenced code blocks, and a Final Checklist.
+.TP
+.B xml
+Produces \fI<NAME>.xml\fR with explicit \fB<execution_sheet>\fR,
+\fB<embedded_files>\fR, \fB<rules>\fR, \fB<do_not>\fR, \fB<plan>\fR,
+\fB<step>\fR, and \fB<final_checklist>\fR tags.
+.TP
+.B compact
+Produces a condensed, token-efficient execution sheet.
+.SH EXAMPLES
+Compile \fImain.al\fR into \fIPROMPT.md\fR:
+.PP
+.RS
+.nf
+alang main.al
+.fi
+.RE
+.PP
+Preview XML output on stdout:
+.PP
+.RS
+.nf
+alang examples/glob_project.al \-\-stdout \-\-format xml
+.fi
+.RE
+.PP
+Minimal \fI.al\fR specification:
+.PP
+.RS
+.nf
+type file "main.go"
+mux = prompt("Set up an http.ServeMux named mux")
+
+function main:
+    mux.proceed()
+    run "go test ./..."
+    verify "All endpoints pass unit tests"
+.fi
+.RE
+.SH EXIT STATUS
+.TP
+.B 0
+Compilation or check succeeded.
+.TP
+.B 1
+Invalid arguments, file I/O failure, parse/semantic error, or warnings when
+\fB\-\-strict\fR is enabled.
+.SH FILES
+.TP
+.I ~/.local/share/man/man1/alang.1
+User manual page installation path.
+.TP
+.I PROMPT.md
+Default compiled output filename when \fBname\fR is not specified.
+.SH SEE ALSO
+Project documentation in \fIdocs/README.md\fR, Neovim plugin in
+\fIeditors/nvim/README.md\fR, and VS Code grammar in
+\fIeditors/vscode/README.md\fR.

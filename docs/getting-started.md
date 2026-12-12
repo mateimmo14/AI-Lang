@@ -53,6 +53,16 @@ Flags may appear either before or after `<file.al>`.
 - **Neovim (`editors/nvim/`)**: Full syntax highlighting (including embedded `code "<lang>":` blocks), indentation, and `:AlangBuild` / `:AlangCheck` / `:AlangPreview` commands. See [editors/nvim/README.md](../editors/nvim/README.md).
 - **VS Code (`editors/vscode/`)**: TextMate grammar and language configuration. See [editors/vscode/README.md](../editors/vscode/README.md).
 
+## Manual Page (`man alang`)
+
+Install the `alang(1)` Unix manual page into your user manpath:
+
+```sh
+mkdir -p ~/.local/share/man/man1
+ln -sf "$(pwd)/man/man1/alang.1" ~/.local/share/man/man1/alang.1
+man alang
+```
+
 ### Validate (`alang check <file.al>`)
 
 Checks syntax, imports, `add()` targets, and semantic rules without writing an output file:

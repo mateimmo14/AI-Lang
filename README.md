@@ -47,7 +47,7 @@ go build -o alang ./cmd/alang
 
 ## Documentation
 
-See the full language documentation in [docs/](docs/README.md):
+See the full language documentation in [docs/](docs/README.md) or view the Unix manual page (`man alang`, source in [man/man1/alang.1](man/man1/alang.1)):
 
 - [Getting Started](docs/getting-started.md)
 - [Language Reference](docs/language-reference.md)
