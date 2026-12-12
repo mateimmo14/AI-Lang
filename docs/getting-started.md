@@ -41,6 +41,7 @@ alang file.al                  # Writes PROMPT.md (or <name>.md)
 alang file.al -f xml           # Writes PROMPT.xml (or <name>.xml)
 alang file.al --format compact # Writes compact token-efficient output
 alang file.al -o custom.md     # Writes to exact path custom.md
+alang file.al -o build/        # Writes build/PROMPT.md (or build/<name>.md)
 alang file.al --out-dir build  # Writes build/PROMPT.md (or build/<name>.md)
 alang file.al --stdout         # Prints generated output to stdout without writing a file
 alang file.al --strict         # Fails with exit code 1 if any warnings occur

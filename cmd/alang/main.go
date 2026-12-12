@@ -56,7 +56,7 @@ Usage:
 
 Build flags:
   -f, --format <fmt>  Output format: markdown (default), xml, or compact
-  -o <path>           Write output to exact file path
+  -o <path>           Write output to file path (or inside dir if <path> is a directory)
   --out-dir <dir>     Write output inside <dir> (default: current directory)
   --stdout            Print generated output to stdout instead of writing a file
   --strict            Treat warnings as errors
@@ -98,7 +98,7 @@ func runBuild(args []string) int {
 	fs.SetOutput(os.Stderr)
 	var outPath, outDir, formatStr string
 	var toStdout, strict bool
-	fs.StringVar(&outPath, "o", "", "exact output file path")
+	fs.StringVar(&outPath, "o", "", "output file path or directory")
 	fs.StringVar(&outDir, "out-dir", ".", "output directory")
 	fs.StringVar(&formatStr, "format", "markdown", "output format (markdown, xml, compact)")
 	fs.StringVar(&formatStr, "f", "markdown", "output format (markdown, xml, compact)")
@@ -135,10 +135,7 @@ func runBuild(args []string) int {
 		return 0
 	}
 
-	dest := outPath
-	if dest == "" {
-		dest = filepath.Join(outDir, compiler.OutputFilenameForFormat(prog, format))
-	}
+	dest := resolveOutputPath(outPath, outDir, prog, format)
 	if dir := filepath.Dir(dest); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			fmt.Fprintf(os.Stderr, "error: cannot create output directory %s: %v\n", dir, err)
@@ -151,6 +148,24 @@ func runBuild(args []string) int {
 	}
 	fmt.Printf("Compiled %s -> %s (%d steps)\n", inputPath, dest, steps)
 	return 0
+}
+
+// resolveOutputPath chooses the destination file path. If outPath is omitted, it
+// places the default filename inside outDir. If outPath ends with a path separator
+// or refers to an existing directory, the default filename (.al `name` or PROMPT)
+// is placed inside outPath.
+func resolveOutputPath(outPath, outDir string, prog *checker.ResolvedProgram, format compiler.Format) string {
+	defaultName := compiler.OutputFilenameForFormat(prog, format)
+	if outPath == "" {
+		return filepath.Join(outDir, defaultName)
+	}
+	if strings.HasSuffix(outPath, "/") || strings.HasSuffix(outPath, string(os.PathSeparator)) {
+		return filepath.Join(outPath, defaultName)
+	}
+	if info, err := os.Stat(outPath); err == nil && info.IsDir() {
+		return filepath.Join(outPath, defaultName)
+	}
+	return outPath
 }
 
 func runCheck(args []string) int {

@@ -64,7 +64,9 @@ Displays concise CLI usage information.
 Select output format: \fBmarkdown\fR (default), \fBxml\fR, or \fBcompact\fR.
 .TP
 .BR \-o " " \fIpath\fR
-Write output to exact file \fIpath\fR.
+Write output to file \fIpath\fR. If \fIpath\fR is an existing directory or
+ends with \fB/\fR, write \fIPROMPT.md\fR (or \fI<NAME>.md\fR /
+\fI<NAME>.xml\fR) inside that directory.
 .TP
 .BR \-\-out\-dir " " \fIdir\fR
 Write output inside directory \fIdir\fR (default: current directory).
