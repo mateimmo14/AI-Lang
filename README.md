@@ -1,8 +1,36 @@
 # AI-Lang (`alang`)
 
-**AI-Lang** is a language and Go compiler that fuses **real coding structure** with **vibe coding**. You write structured `.al` files combining natural-language `prompt(...)` instructions with typed targets, context files, invariant rules, verbatim `code` blocks, control flow, and verification gates—and `alang` compiles them into a clean, top-to-bottom `PROMPT.md` (or `<NAME>.md`) execution sheet for AI coding agents.
+**AI-Lang** is a language and zero-dependency Go compiler (`alang`) that fuses **real software engineering structure** with **vibe coding**.
 
-## Quick Example
+You write clean, indentation-scoped `.al` specs combining natural-language `prompt(...)` directives with target file modes, inline context & embedded reference files, hard rules & negative constraints, verbatim `code` blocks, parameterized `template` blocks, control flow, and verification gates. `alang` compiles them into deterministic, **top-to-bottom** execution sheets (`PROMPT.md`, `<NAME>.md`, `.xml`, or compact format) that AI coding agents follow step by step.
+
+---
+
+## Installation
+
+Requires Go 1.24+ (zero external dependencies).
+
+```sh
+# Install `alang` into $GOPATH/bin (or $GOBIN)
+go install ./cmd/alang
+
+# Or build locally
+go build -o alang ./cmd/alang
+```
+
+### Install the Unix Manual Page (`man alang`)
+
+```sh
+mkdir -p ~/.local/share/man/man1
+ln -sf "$(pwd)/man/man1/alang.1" ~/.local/share/man/man1/alang.1
+man alang
+```
+
+---
+
+## Quick Examples
+
+### 1. Single-File Spec with Deferred Prompts
 
 ```python
 type file "main.go"
@@ -17,40 +45,135 @@ function main:
     verify "All endpoints respond as documented in API.md"
 ```
 
-Compile it with:
+Compile it:
 
 ```sh
 alang main.al
 ```
 
-That generates `PROMPT.md` with sequential numbered steps ordered strictly top-to-bottom.
+That generates `PROMPT.md` with `mux` emitted inside `### Function: main` as **Step 1**, `setup_api` with its further instructions as **Step 2**, followed by command/verification checkpoints and a **Final Checklist**.
 
-## Build & Install
+### 2. Custom Output Name
 
-```sh
-go install ./cmd/alang
-# or build locally:
-go build -o alang ./cmd/alang
+```python
+name "UPDATE_DOCS"
+type file "API.md"
+
+prompt("Read the whole repo and update API.md").proceed()
 ```
 
-## Key Features
+Running `alang update_docs.al` writes `UPDATE_DOCS.md` instead of `PROMPT.md`.
 
-- **Simple CLI:** `alang file.al` compiles directly to `PROMPT.md` (or `<NAME>.md` when `name "<NAME>"` is set). Supports `--format markdown | xml | compact`.
-- **File & Run Modes:**
-  - `type file "<path>"`, `type new file "<path>"`, and `type edit file "<path>"` target a specific file with create/edit intent and allow `function <name>:` orientation blocks.
-  - `type run` targets multi-file or project-wide tasks, disallows `function` blocks, and supports `add("<file.al>")` (including globs like `add("specs/*.al")`) to embed `type file` specs into one unified execution sheet.
-- **Deferred or Inline Prompts:** Declare `p = prompt("...")` and execute it later via `p.proceed("extra instructions")`, or chain `.with(...)` and `.expect(...)`.
-- **Parameterized Templates:** Define `template endpoint(method, path):` and call it across functions, steps, or imported modules.
-- **Fusion Primitives:** `context`, `embed`, `rule`, `avoid`, verbatim `code "go":` blocks, `step`, `if`/`else`, `for`, `run`, `verify`, `note`, `import`, and `${var}` string interpolation.
-- **Editor Plugins:** Ready-to-use syntax highlighting and commands for Neovim ([editors/nvim/](editors/nvim/README.md)) and VS Code ([editors/vscode/](editors/vscode/README.md)).
-- **Zero External Dependencies:** Pure Go standard library.
+### 3. Multi-File Orchestration, Templates, Embed & Avoid
 
-## Documentation
+```python
+name "GLOB_BUILD"
+type run
 
-See the full language documentation in [docs/](docs/README.md) or view the Unix manual page (`man alang`, source in [man/man1/alang.1](man/man1/alang.1)):
+rule "Follow every file target and template step from top to bottom"
+avoid "Do not skip verification gates or modify unrelated packages"
+
+step "Implement Modular Specs":
+    add("specs/*.al")
+
+step "Test Suite":
+    run "go test ./..."
+    verify "All user and auth tests pass"
+```
+
+Inside `specs/users_api.al`:
+
+```python
+type new file "internal/users/handler.go"
+
+embed "schema.sql" as "Users table schema"
+avoid "Do not expose password hashes or internal SQL errors in HTTP responses"
+
+template endpoint(method, path, action):
+    prompt("Add ${method} ${path} route handler that performs ${action}").proceed()
+    verify "${method} ${path} returns structured JSON and proper HTTP status codes"
+
+function RegisterRoutes:
+    endpoint("GET", "/users", "listing users from the users table")
+    endpoint("POST", "/users", "creating a user with email validation")
+```
+
+---
+
+## CLI Usage
+
+```sh
+alang <file.al> [flags]          # Compile <file.al> (shorthand for `alang build`)
+alang build <file.al> [flags]    # Compile <file.al> into an execution sheet
+alang check <file.al> [--strict] # Validate syntax, imports, add(), and rules
+alang init [file.al] [flags]     # Scaffold a starter .al file
+alang version                    # Print version (alang v0.2.0)
+alang help                       # Show CLI help
+```
+
+### Build Flags
+
+Flags can appear before or after `<file.al>`:
+
+| Flag | Description |
+|---|---|
+| `-f`, `--format <fmt>` | Output format: `markdown` (default), `xml`, or `compact` |
+| `-o <path>` | Output file path, or directory (uses `<name>.md` / `PROMPT.md` inside that directory) |
+| `--out-dir <dir>` | Output directory when `-o` is omitted (default `.`) |
+| `--stdout` | Print compiled output to stdout instead of writing a file |
+| `--strict` | Treat warnings (such as un-proceeded prompt variables) as errors |
+
+---
+
+## Language Cheat Sheet
+
+| Construct | Purpose |
+|---|---|
+| `type file "<path>"` | Target a single file (`function` blocks allowed) |
+| `type new file "<path>"` | Target a file to create from scratch |
+| `type edit file "<path>"` | Target a file for surgical edits preserving unrelated code |
+| `type run` | Multi-file / project mode (`function` disallowed; `add()` allowed) |
+| `name "<NAME>"` | Output `<NAME>.md` (or `<NAME>.xml`) instead of `PROMPT.md` |
+| `import "<module.al>"` | Share `rule`, `avoid`, `context`, `embed`, `template`, vars, and prompts |
+| `add("<file.al>" \| "<glob>")` | Embed `type file` specs inside `type run` (supports sorted globs) |
+| `prompt("<text>")` | Create a prompt; chain `.with(...)`, `.expect(...)`, `.proceed([further])` |
+| `function <name>:` | Parameterless orientation block (`type file` only) |
+| `step "<title>":` | Named execution phase (`type file` and `type run`) |
+| `template <name>(p1, ...):` | Reusable parameterized step block |
+| `if "<cond>":` / `else:` | Conditional instructions in top-to-bottom order |
+| `for "<iter>":` | Structured iteration over files, endpoints, or models |
+| `context "<path>" [as "..."]` | Direct the agent to read a file or directory |
+| `embed "<path>" [as "..."]` | Inline a local file's contents in a fenced code block at compile time |
+| `rule "<text>"` | Positive invariant or requirement |
+| `avoid "<text>"` | Explicit negative constraint (`## Do Not`) |
+| `code ["<lang>"]:` | Indented verbatim target-language code block |
+| `run "<cmd>"` | Shell command execution checkpoint |
+| `verify "<check>"` | Verification assertion added to the Final Checklist |
+| `note "<text>"` | Explanatory callout |
+| `${var}` | String variable interpolation (escape with `\${var}`) |
+
+---
+
+## Editor Support
+
+- **Neovim (`alang.nvim`)**: Filetype detection, Python-style indentation, syntax highlighting with embedded `code "<lang>":` blocks, and `:AlangCheck` / `:AlangBuild` / `:AlangPreview`. See [editors/nvim/README.md](editors/nvim/README.md).
+- **VS Code**: TextMate grammar and language configuration in [editors/vscode/README.md](editors/vscode/README.md).
+
+---
+
+## Development & Documentation
+
+Run all tests and static checks:
+
+```sh
+go test -v ./...
+go vet ./...
+```
+
+Full documentation lives in [docs/](docs/README.md) and [man/man1/alang.1](man/man1/alang.1):
 
 - [Getting Started](docs/getting-started.md)
 - [Language Reference](docs/language-reference.md)
 - [Built-ins & Blocks](docs/builtins-and-blocks.md)
-- [Output Format (`PROMPT.md`)](docs/output-format.md)
+- [Output Formats (`markdown`, `xml`, `compact`)](docs/output-format.md)
 - [Examples & Patterns](docs/examples.md)
