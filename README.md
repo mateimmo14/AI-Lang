@@ -8,21 +8,25 @@ You write clean, indentation-scoped `.al` specs combining natural-language `prom
 
 ---
 
-## Installation
+## Quick Install
 
-Requires Go 1.24+ (zero external dependencies).
+Requires Go 1.24+ (zero external dependencies):
 
 ```sh
-# Install `alang` into $GOPATH/bin (or $GOBIN)
-go install ./cmd/alang
-
-# Or build locally
-go build -o alang ./cmd/alang
+go install github.com/mateimmo14/AI-Lang/cmd/alang@latest
+alang version
 ```
 
-### Install the Unix Manual Page (`man alang`)
+> Make sure `$(go env GOPATH)/bin` is on your `$PATH`.
+
+### Build from Source & Man Page
 
 ```sh
+git clone https://github.com/mateimmo14/AI-Lang.git
+cd AI-Lang
+go install ./cmd/alang
+
+# Optional: install the `man alang` manual page
 mkdir -p ~/.local/share/man/man1
 ln -sf "$(pwd)/man/man1/alang.1" ~/.local/share/man/man1/alang.1
 man alang

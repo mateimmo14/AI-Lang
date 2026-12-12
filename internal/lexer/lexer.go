@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"alang/internal/token"
+	"github.com/mateimmo14/AI-Lang/internal/token"
 )
 
 // Lexer tokenizes an AI-Lang source file with Python-style indentation tracking.

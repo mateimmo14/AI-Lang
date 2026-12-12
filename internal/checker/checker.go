@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode"
 
-	"alang/internal/ast"
-	"alang/internal/parser"
-	"alang/internal/token"
+	"github.com/mateimmo14/AI-Lang/internal/ast"
+	"github.com/mateimmo14/AI-Lang/internal/parser"
+	"github.com/mateimmo14/AI-Lang/internal/token"
 )
 
 // Diagnostic represents an error or warning produced during semantic checking.

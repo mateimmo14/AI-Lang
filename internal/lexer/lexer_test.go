@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"alang/internal/token"
+	"github.com/mateimmo14/AI-Lang/internal/token"
 )
 
 func TestLexerExample1WithBlankWhitespaceLines(t *testing.T) {

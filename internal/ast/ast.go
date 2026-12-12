@@ -1,6 +1,6 @@
 package ast
 
-import "alang/internal/token"
+import "github.com/mateimmo14/AI-Lang/internal/token"
 
 // Node is implemented by all AST nodes.
 type Node interface {

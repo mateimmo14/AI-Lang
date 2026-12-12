@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"alang/internal/ast"
-	"alang/internal/lexer"
-	"alang/internal/token"
+	"github.com/mateimmo14/AI-Lang/internal/ast"
+	"github.com/mateimmo14/AI-Lang/internal/lexer"
+	"github.com/mateimmo14/AI-Lang/internal/token"
 )
 
 // ParseError describes a syntax error at a specific source position.

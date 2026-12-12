@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"alang/internal/ast"
+	"github.com/mateimmo14/AI-Lang/internal/ast"
 )
 
 func TestParseExample1(t *testing.T) {

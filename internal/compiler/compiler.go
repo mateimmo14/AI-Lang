@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"alang/internal/checker"
+	"github.com/mateimmo14/AI-Lang/internal/checker"
 )
 
 // Format controls the output representation emitted by CompileWithFormat.

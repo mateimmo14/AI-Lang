@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"alang/internal/checker"
+	"github.com/mateimmo14/AI-Lang/internal/checker"
 )
 
 func TestCompileExample1(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"alang/internal/checker"
-	"alang/internal/compiler"
+	"github.com/mateimmo14/AI-Lang/internal/checker"
+	"github.com/mateimmo14/AI-Lang/internal/compiler"
 )
 
 const version = "v0.2.0"

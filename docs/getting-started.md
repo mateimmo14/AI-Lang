@@ -6,7 +6,13 @@
 
 ## Installation
 
-Build or install the `alang` binary from the repository root:
+Install directly with Go (no clone required):
+
+```sh
+go install github.com/mateimmo14/AI-Lang/cmd/alang@latest
+```
+
+Or build from a local clone:
 
 ```sh
 # Install into $GOPATH/bin (or $GOBIN)

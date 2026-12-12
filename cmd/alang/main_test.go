@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"alang/internal/checker"
-	"alang/internal/compiler"
+	"github.com/mateimmo14/AI-Lang/internal/checker"
+	"github.com/mateimmo14/AI-Lang/internal/compiler"
 )
 
 func TestResolveOutputPath(t *testing.T) {
