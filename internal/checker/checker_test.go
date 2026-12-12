@@ -261,3 +261,154 @@ prompt("Write a.go").proceed()
 		t.Fatalf("expected type mismatch diagnostic for add(), got %v", diags2)
 	}
 }
+
+func TestCheckerEmbedAvoidAndIntent(t *testing.T) {
+	loader := memLoader(map[string]string{
+		"shared.al": `embed "schema.sql" as "Database schema"
+avoid "Never drop existing tables"
+`,
+		"schema.sql": "CREATE TABLE users (id INT PRIMARY KEY);\n",
+		"snippet.go": "package main\n",
+	})
+	src := `type new file "internal/users.go"
+import "shared.al"
+avoid "Do not use global variables"
+
+function main:
+    avoid "Do not panic on invalid input"
+    embed "snippet.go" as "Starter snippet"
+`
+	prog, diags := CheckSource("users.al", src, loader)
+	if HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+	if prog.FileIntent != "new" {
+		t.Fatalf("expected FileIntent 'new', got %q", prog.FileIntent)
+	}
+	if len(prog.Embeds) != 1 || prog.Embeds[0].Language != "sql" || !strings.Contains(prog.Embeds[0].Content, "CREATE TABLE users") {
+		t.Fatalf("unexpected top-level Embeds: %#v", prog.Embeds)
+	}
+	if len(prog.Avoids) != 2 {
+		t.Fatalf("expected 2 top-level Avoids, got %v", prog.Avoids)
+	}
+	sec := prog.Items[0].(*SectionItem)
+	if _, ok := sec.Items[0].(*AvoidStep); !ok {
+		t.Fatalf("expected AvoidStep, got %#v", sec.Items[0])
+	}
+	em, ok := sec.Items[1].(*EmbedStep)
+	if !ok || em.Language != "go" || em.Content != "package main" {
+		t.Fatalf("expected EmbedStep, got %#v", sec.Items[1])
+	}
+}
+
+func TestCheckerEmbedMissingFileError(t *testing.T) {
+	src := `type edit file "main.go"
+embed "does_not_exist.md"
+`
+	prog, diags := CheckSource("m.al", src, memLoader(map[string]string{}))
+	if prog.FileIntent != "edit" {
+		t.Fatalf("expected FileIntent 'edit', got %q", prog.FileIntent)
+	}
+	if !HasErrors(diags) || !strings.Contains(diags[0].Message, "cannot embed") {
+		t.Fatalf("expected embed error, got %v", diags)
+	}
+}
+
+func TestCheckerAddGlobSortedAndErrors(t *testing.T) {
+	loader := memLoader(map[string]string{
+		"specs/b.al": `type file "b.go"
+prompt("Build B").proceed()
+`,
+		"specs/a.al": `type new file "a.go"
+prompt("Build A").proceed()
+`,
+		"specs/bad_run.al": `type run
+prompt("Nope").proceed()
+`,
+	})
+	globFn := func(pattern string) ([]string, error) {
+		if pattern == "specs/*.al" {
+			// Return unsorted to verify deterministic sorting.
+			return []string{"specs/b.al", "specs/a.al"}, nil
+		}
+		if pattern == "empty/*.al" {
+			return nil, nil
+		}
+		if pattern == "mixed/*.al" {
+			return []string{"specs/a.al", "specs/bad_run.al"}, nil
+		}
+		return nil, fmt.Errorf("unexpected pattern %s", pattern)
+	}
+
+	prog, diags := CheckSourceWithGlob("master.al", "type run\nadd(\"specs/*.al\")\n", loader, globFn)
+	if HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+	if len(prog.Items) != 2 {
+		t.Fatalf("expected 2 added files, got %d", len(prog.Items))
+	}
+	first := prog.Items[0].(*AddedFileItem)
+	second := prog.Items[1].(*AddedFileItem)
+	if first.TargetFile != "a.go" || first.FileIntent != "new" || second.TargetFile != "b.go" {
+		t.Fatalf("unexpected glob order or intents: %#v, %#v", first, second)
+	}
+
+	_, emptyDiags := CheckSourceWithGlob("master.al", "type run\nadd(\"empty/*.al\")\n", loader, globFn)
+	if !HasErrors(emptyDiags) || !strings.Contains(emptyDiags[0].Message, "matched no files") {
+		t.Fatalf("expected empty glob error, got %v", emptyDiags)
+	}
+
+	_, mixedDiags := CheckSourceWithGlob("master.al", "type run\nadd(\"mixed/*.al\")\n", loader, globFn)
+	if !HasErrors(mixedDiags) {
+		t.Fatalf("expected error when glob matches type run file")
+	}
+}
+
+func TestCheckerTemplatesAndErrors(t *testing.T) {
+	loader := memLoader(map[string]string{
+		"tmpls.al": `template endpoint(method, path, base_prompt):
+    base_prompt.with("API.md").proceed("Wire ${method} ${path}")
+    verify "${method} ${path} returns JSON"
+`,
+	})
+	src := `type file "main.go"
+import "tmpls.al"
+
+base = prompt("Register route on mux")
+
+function main:
+    endpoint("GET", "/users", base)
+    endpoint("POST", "/users", base)
+`
+	prog, diags := CheckSource("app.al", src, loader)
+	if HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected zero warnings (base.proceed() was called inside template), got %v", diags)
+	}
+	sec := prog.Items[0].(*SectionItem)
+	if len(sec.Items) != 4 {
+		t.Fatalf("expected 4 expanded items in main, got %d", len(sec.Items))
+	}
+	p1 := sec.Items[0].(*PromptStep)
+	if p1.Further != "Wire GET /users" || len(p1.Contexts) != 1 {
+		t.Fatalf("unexpected p1: %#v", p1)
+	}
+	v2 := sec.Items[3].(*VerifyStep)
+	if v2.Check != "POST /users returns JSON" {
+		t.Fatalf("unexpected v2: %#v", v2)
+	}
+
+	// Arity mismatch
+	_, errArity := CheckSource("bad.al", "type run\ntemplate t(a):\n    note \"${a}\"\nt(\"x\", \"y\")\n", nil)
+	if !HasErrors(errArity) || !strings.Contains(errArity[0].Message, "expects 1 argument") {
+		t.Fatalf("expected arity mismatch error, got %v", errArity)
+	}
+
+	// Recursive template
+	_, errRec := CheckSource("rec.al", "type run\ntemplate a():\n    b()\ntemplate b():\n    a()\na()\n", nil)
+	if !HasErrors(errRec) || !strings.Contains(errRec[0].Message, "recursive template expansion") {
+		t.Fatalf("expected recursion error, got %v", errRec)
+	}
+}

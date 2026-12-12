@@ -72,6 +72,22 @@ for "each handler in internal/handlers":
     verify "returns structured JSON error responses"
 ```
 
+### `template <name>(<param1>, <param2>, ...):`
+
+Defines a parameterized, reusable step block at the top level. Calling `<name>(arg1, arg2)` expands the template's body inline at the call site, substituting each parameter into `${param}` (and supporting both string and `prompt` arguments). Templates can be shared across files via `import`:
+
+```python
+template endpoint(method, path, handler):
+    prompt("Register ${method} ${path} calling ${handler}").proceed()
+    verify "${method} ${path} returns structured JSON"
+
+function main:
+    endpoint("GET", "/users", "handlers.ListUsers")
+    endpoint("POST", "/users", "handlers.CreateUser")
+```
+
+Wrong argument counts and recursive template calls are rejected at compile time.
+
 ## Real-Coding Rigor Directives
 
 ### `code [<lang>]:` and `code [<lang>] """..."""`
@@ -89,9 +105,27 @@ code "go":
 
 Tells the agent which files, docs, or directories to read. Top-level `context` statements appear in `## Context to Read First`; block-level `context` statements become numbered steps at their exact position.
 
+### `embed "<path>" [as "<note>"]`
+
+Reads `<path>` at compile time (relative to the current `.al` file) and injects its contents directly into the compiled output inside a syntax-highlighted fenced block. Useful when pasting `PROMPT.md` into web chats or agents without filesystem access:
+
+```python
+embed "schema.sql" as "Users table schema"
+```
+
+Top-level `embed` statements appear in `## Embedded Reference Files`; block-level `embed` statements emit inline as a numbered step.
+
 ### `rule "<text>"`
 
 States an invariant or constraint the agent must obey. Top-level `rule` statements appear in `## Global Rules & Constraints`; block-level `rule` statements render as inline scoped rules.
+
+### `avoid "<constraint>"`
+
+States an explicit negative constraint ("do NOT"). Top-level `avoid` statements appear in a dedicated `## Do Not` section (`<do_not>` in XML); block-level `avoid` statements render inline as `> **Avoid:** ...`:
+
+```python
+avoid "Do not change exported function signatures"
+```
 
 ### `run "<command>"`
 
@@ -112,6 +146,6 @@ AI-Lang provides two distinct ways to combine `.al` files:
 | Feature | `import "<path.al>"` | `add("<path.al>")` |
 |---|---|---|
 | Allowed in | `type file` and `type run` (top-level only) | `type run` only (top-level or inside `step`/`if`/`for`) |
-| Purpose | Share reusable `rule`, `context`, string vars, and `prompt` templates | Embed a full `type file` spec into a multi-file `type run` plan |
-| Target file requirement | Imported file usually omits `type`/`name` | Target file **must** have `type file "<target>"` |
+| Purpose | Share reusable `rule`, `avoid`, `context`, `embed`, `template`, string vars, and `prompt` templates | Embed one or more `type file` specs (supports globs like `add("specs/*.al")` in sorted order) |
+| Target file requirement | Imported file usually omits `type`/`name` | Every matched file **must** have `type file "<target>"` |
 | Scope | Merges definitions into current file's scope | Compiles target file in isolation and embeds its steps in place |

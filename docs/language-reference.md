@@ -15,8 +15,11 @@
 
 Every entry `.al` file (and every file included via `add()`) must declare exactly one `type` directive at the top level:
 
-- **File mode:** `type file "<target-path>"`
-  Targets a specific file (for example `"main.go"` or `"API.md"`). Both `function` and `step` blocks are allowed. `add()` is not allowed in file mode.
+- **File mode:** `type file "<target-path>"` (or `type new file "<target-path>"` / `type edit file "<target-path>"`)
+  Targets a specific file (for example `"main.go"` or `"API.md"`).
+  - `type new file "..."` tells the agent to create the file from scratch.
+  - `type edit file "..."` tells the agent to make surgical edits while preserving unrelated existing code.
+  - Both `function` and `step` blocks are allowed. `add()` is not allowed in file mode.
 - **Run mode:** `type run`
   Targets a whole project or multi-file workflow. `function` blocks are **not allowed** in run mode (use `step "<title>":` instead), and `add("<file.al>")` is allowed to embed `type file` specs.
 

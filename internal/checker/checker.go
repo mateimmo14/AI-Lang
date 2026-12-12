@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -23,8 +24,11 @@ func (d Diagnostic) String() string {
 	return fmt.Sprintf("%s: %s: %s", d.Pos, d.Severity, d.Message)
 }
 
-// FileLoader reads the contents of an .al file given its resolved path.
+// FileLoader reads the contents of an .al or embedded file given its resolved path.
 type FileLoader func(path string) (string, error)
+
+// GlobFunc expands a file glob pattern into matching paths.
+type GlobFunc func(pattern string) ([]string, error)
 
 // OSFileLoader reads files from the local filesystem.
 func OSFileLoader(path string) (string, error) {
@@ -41,14 +45,25 @@ type ContextItem struct {
 	Note   string
 }
 
+// EmbedItem represents a local file whose contents are embedded inline at compile time.
+type EmbedItem struct {
+	Path     string
+	Note     string
+	Language string
+	Content  string
+}
+
 // ResolvedProgram is the checked intermediate representation ready for Markdown compilation.
 type ResolvedProgram struct {
 	SourceFile string
 	OutputName string
 	Mode       string // "file" or "run"
+	FileIntent string // "", "new", or "edit"
 	TargetFile string
 	Contexts   []ContextItem
+	Embeds     []EmbedItem
 	Rules      []string
+	Avoids     []string
 	Items      []PlanItem
 }
 
@@ -99,6 +114,23 @@ type RuleStep struct {
 
 func (*RuleStep) planItem() {}
 
+// AvoidStep represents an inline `avoid` negative constraint inside a block.
+type AvoidStep struct {
+	Text string
+}
+
+func (*AvoidStep) planItem() {}
+
+// EmbedStep represents an inline `embed` file block inside a step or function.
+type EmbedStep struct {
+	Path     string
+	Note     string
+	Language string
+	Content  string
+}
+
+func (*EmbedStep) planItem() {}
+
 // NoteStep represents an inline `note` directive.
 type NoteStep struct {
 	Text string
@@ -141,8 +173,11 @@ func (*ForStep) planItem() {}
 type AddedFileItem struct {
 	SourceFile string
 	TargetFile string
+	FileIntent string
 	Contexts   []ContextItem
+	Embeds     []EmbedItem
 	Rules      []string
+	Avoids     []string
 	Items      []PlanItem
 }
 
@@ -220,32 +255,53 @@ func CheckFile(entryPath string) (*ResolvedProgram, []Diagnostic) {
 			Message:  fmt.Sprintf("cannot read file: %v", err),
 		}}
 	}
-	return CheckSource(clean, src, OSFileLoader)
+	return CheckSourceWithGlob(clean, src, OSFileLoader, filepath.Glob)
 }
 
 // CheckSource parses and checks an .al program starting from filePath and src,
 // resolving imports and `add()` targets using loader.
 func CheckSource(filePath, src string, loader FileLoader) (*ResolvedProgram, []Diagnostic) {
+	return CheckSourceWithGlob(filePath, src, loader, filepath.Glob)
+}
+
+// CheckSourceWithGlob parses and checks an .al program using custom file and glob resolvers.
+func CheckSourceWithGlob(filePath, src string, loader FileLoader, globFn GlobFunc) (*ResolvedProgram, []Diagnostic) {
 	if loader == nil {
 		loader = OSFileLoader
 	}
+	if globFn == nil {
+		globFn = filepath.Glob
+	}
 	c := &checker{
 		loader:      loader,
+		glob:        globFn,
 		activeStack: []string{filepath.Clean(filePath)},
 		imported:    make(map[string]bool),
+		templates:   make(map[string]*templateDef),
 		rootScope:   newScope(nil),
 	}
 	prog := c.checkEntry(filepath.Clean(filePath), src)
 	return prog, c.diags
 }
 
+type templateDef struct {
+	Name   string
+	Params []string
+	Body   []ast.Stmt
+	Pos    token.Position
+	File   string
+}
+
 type checker struct {
-	loader      FileLoader
-	activeStack []string
-	imported    map[string]bool
-	rootScope   *scope
-	diags       []Diagnostic
-	inFunction  bool
+	loader        FileLoader
+	glob          GlobFunc
+	activeStack   []string
+	imported      map[string]bool
+	templates     map[string]*templateDef
+	templateStack []string
+	rootScope     *scope
+	diags         []Diagnostic
+	inFunction    bool
 }
 
 func (c *checker) errorAt(pos token.Position, format string, args ...any) {
@@ -289,6 +345,7 @@ func (c *checker) checkEntry(filePath, src string) *ResolvedProgram {
 			}
 			seenType = true
 			resolved.Mode = s.Mode
+			resolved.FileIntent = s.Intent
 		case *ast.NameStmt:
 			if seenName {
 				c.errorAt(s.Position, "duplicate 'name' directive")
@@ -361,8 +418,8 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 				continue
 			}
 			added := c.handleAdd(s, sc, curFile)
-			if added != nil {
-				items = append(items, added)
+			for _, item := range added {
+				items = append(items, item)
 			}
 
 		case *ast.ContextStmt:
@@ -379,8 +436,24 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 			}
 			if !inBlock {
 				resolved.Contexts = append(resolved.Contexts, ContextItem{Target: target, Note: note})
-			} else {
+			} else if !isImport {
 				items = append(items, &ContextStep{Target: target, Note: note})
+			}
+
+		case *ast.EmbedStmt:
+			em, ok := c.handleEmbed(s, sc, curFile)
+			if !ok {
+				continue
+			}
+			if !inBlock {
+				resolved.Embeds = append(resolved.Embeds, em)
+			} else if !isImport {
+				items = append(items, &EmbedStep{
+					Path:     em.Path,
+					Note:     em.Note,
+					Language: em.Language,
+					Content:  em.Content,
+				})
 			}
 
 		case *ast.RuleStmt:
@@ -390,8 +463,36 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 			}
 			if !inBlock {
 				resolved.Rules = append(resolved.Rules, text)
-			} else {
+			} else if !isImport {
 				items = append(items, &RuleStep{Text: text})
+			}
+
+		case *ast.AvoidStmt:
+			text, ok := c.evalString(s.Text, sc)
+			if !ok {
+				continue
+			}
+			if !inBlock {
+				resolved.Avoids = append(resolved.Avoids, text)
+			} else if !isImport {
+				items = append(items, &AvoidStep{Text: text})
+			}
+
+		case *ast.TemplateStmt:
+			if inBlock {
+				c.errorAt(s.Position, "'template' definitions are only allowed at the top level")
+				continue
+			}
+			if c.templates[s.Name] != nil {
+				c.errorAt(s.Position, "duplicate template %q", s.Name)
+				continue
+			}
+			c.templates[s.Name] = &templateDef{
+				Name:   s.Name,
+				Params: append([]string(nil), s.Params...),
+				Body:   s.Body,
+				Pos:    s.Position,
+				File:   curFile,
 			}
 
 		case *ast.NoteStmt:
@@ -516,6 +617,13 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 			}
 
 		case *ast.ExprStmt:
+			if call, ok := s.Expr.(*ast.CallExpr); ok {
+				if !isImport {
+					expanded := c.expandTemplate(call, sc, resolved)
+					items = append(items, expanded...)
+				}
+				continue
+			}
 			val, ok := c.evalExpr(s.Expr, sc)
 			if !ok {
 				continue
@@ -589,7 +697,130 @@ func (c *checker) handleImport(stmt *ast.ImportStmt, sc *scope, resolved *Resolv
 	c.checkStmtList(astProg.Stmts, sc, resolved, targetPath, false, true)
 }
 
-func (c *checker) handleAdd(stmt *ast.AddStmt, sc *scope, curFile string) *AddedFileItem {
+func (c *checker) handleEmbed(stmt *ast.EmbedStmt, sc *scope, curFile string) (EmbedItem, bool) {
+	rawPath, ok := c.evalString(stmt.Path, sc)
+	if !ok {
+		return EmbedItem{}, false
+	}
+	if strings.TrimSpace(rawPath) == "" {
+		c.errorAt(stmt.Position, "embed requires a non-empty file path")
+		return EmbedItem{}, false
+	}
+	var note string
+	if stmt.Note != nil {
+		note, ok = c.evalString(stmt.Note, sc)
+		if !ok {
+			return EmbedItem{}, false
+		}
+	}
+
+	var targetPath string
+	if filepath.IsAbs(rawPath) {
+		targetPath = filepath.Clean(rawPath)
+	} else {
+		targetPath = filepath.Clean(filepath.Join(filepath.Dir(curFile), rawPath))
+	}
+
+	content, err := c.loader(targetPath)
+	if err != nil {
+		c.errorAt(stmt.Position, "cannot embed %q: %v", rawPath, err)
+		return EmbedItem{}, false
+	}
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	normalized = strings.TrimRight(normalized, "\n")
+
+	return EmbedItem{
+		Path:     rawPath,
+		Note:     note,
+		Language: inferLang(rawPath),
+		Content:  normalized,
+	}, true
+}
+
+func inferLang(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".go":
+		return "go"
+	case ".py":
+		return "python"
+	case ".js":
+		return "javascript"
+	case ".ts":
+		return "typescript"
+	case ".tsx":
+		return "tsx"
+	case ".jsx":
+		return "jsx"
+	case ".json":
+		return "json"
+	case ".yaml", ".yml":
+		return "yaml"
+	case ".toml":
+		return "toml"
+	case ".sql":
+		return "sql"
+	case ".sh", ".bash":
+		return "sh"
+	case ".md":
+		return "markdown"
+	case ".rs":
+		return "rust"
+	case ".html":
+		return "html"
+	case ".css":
+		return "css"
+	case ".al":
+		return "al"
+	default:
+		return ""
+	}
+}
+
+func (c *checker) expandTemplate(call *ast.CallExpr, sc *scope, resolved *ResolvedProgram) []PlanItem {
+	tmpl := c.templates[call.Name]
+	if tmpl == nil {
+		c.errorAt(call.Position, "undefined template %q", call.Name)
+		return nil
+	}
+	if len(call.Args) != len(tmpl.Params) {
+		c.errorAt(call.Position, "template %q expects %d argument(s), got %d", call.Name, len(tmpl.Params), len(call.Args))
+		return nil
+	}
+	for _, active := range c.templateStack {
+		if active == call.Name {
+			cycle := append(append([]string(nil), c.templateStack...), call.Name)
+			c.errorAt(call.Position, "recursive template expansion detected: %s", strings.Join(cycle, " -> "))
+			return nil
+		}
+	}
+
+	argVals := make([]value, len(call.Args))
+	for i, argExpr := range call.Args {
+		val, ok := c.evalExpr(argExpr, sc)
+		if !ok {
+			return nil
+		}
+		if _, isExec := val.(executedVal); isExec {
+			c.errorAt(argExpr.Pos(), "cannot pass .proceed() result as an argument to template %q", call.Name)
+			return nil
+		}
+		argVals[i] = val
+	}
+
+	tmplScope := newScope(c.rootScope)
+	for i, param := range tmpl.Params {
+		tmplScope.set(param, argVals[i])
+	}
+
+	c.templateStack = append(c.templateStack, call.Name)
+	defer func() {
+		c.templateStack = c.templateStack[:len(c.templateStack)-1]
+	}()
+
+	return c.checkStmtList(tmpl.Body, tmplScope, resolved, tmpl.File, true, false)
+}
+
+func (c *checker) handleAdd(stmt *ast.AddStmt, sc *scope, curFile string) []*AddedFileItem {
 	rawPath, ok := c.evalString(stmt.Path, sc)
 	if !ok {
 		return nil
@@ -599,28 +830,58 @@ func (c *checker) handleAdd(stmt *ast.AddStmt, sc *scope, curFile string) *Added
 		return nil
 	}
 
-	var targetPath string
+	var resolvedPattern string
 	if filepath.IsAbs(rawPath) {
-		targetPath = filepath.Clean(rawPath)
+		resolvedPattern = filepath.Clean(rawPath)
 	} else {
-		targetPath = filepath.Clean(filepath.Join(filepath.Dir(curFile), rawPath))
+		resolvedPattern = filepath.Clean(filepath.Join(filepath.Dir(curFile), rawPath))
 	}
+
+	if strings.ContainsAny(rawPath, "*?[") {
+		matches, err := c.glob(resolvedPattern)
+		if err != nil {
+			c.errorAt(stmt.Position, "add(%q): invalid glob pattern: %v", rawPath, err)
+			return nil
+		}
+		if len(matches) == 0 {
+			c.errorAt(stmt.Position, "add(%q) matched no files", rawPath)
+			return nil
+		}
+		sort.Strings(matches)
+		var out []*AddedFileItem
+		for _, m := range matches {
+			if added := c.addSingleFile(stmt.Position, m, filepath.Clean(m)); added != nil {
+				out = append(out, added)
+			}
+		}
+		return out
+	}
+
+	if added := c.addSingleFile(stmt.Position, rawPath, resolvedPattern); added != nil {
+		return []*AddedFileItem{added}
+	}
+	return nil
+}
+
+func (c *checker) addSingleFile(pos token.Position, displayPath, targetPath string) *AddedFileItem {
 	if c.inActiveStack(targetPath) {
 		cycle := append(append([]string(nil), c.activeStack...), targetPath)
-		c.errorAt(stmt.Position, "circular add() reference detected: %s", strings.Join(cycle, " -> "))
+		c.errorAt(pos, "circular add() reference detected: %s", strings.Join(cycle, " -> "))
 		return nil
 	}
 
 	src, err := c.loader(targetPath)
 	if err != nil {
-		c.errorAt(stmt.Position, "cannot add %q: %v", rawPath, err)
+		c.errorAt(pos, "cannot add %q: %v", displayPath, err)
 		return nil
 	}
 
 	child := &checker{
 		loader:      c.loader,
+		glob:        c.glob,
 		activeStack: append(append([]string(nil), c.activeStack...), targetPath),
 		imported:    make(map[string]bool),
+		templates:   make(map[string]*templateDef),
 		rootScope:   newScope(nil),
 	}
 	childProg := child.checkEntry(targetPath, src)
@@ -631,15 +892,18 @@ func (c *checker) handleAdd(stmt *ast.AddStmt, sc *scope, curFile string) *Added
 		if modeLabel == "" {
 			modeLabel = "unspecified"
 		}
-		c.errorAt(stmt.Position, "add(%q) requires a file of type \"file\", but %q has type %q", rawPath, rawPath, modeLabel)
+		c.errorAt(pos, "add(%q) requires a file of type \"file\", but %q has type %q", displayPath, displayPath, modeLabel)
 		return nil
 	}
 
 	return &AddedFileItem{
 		SourceFile: targetPath,
 		TargetFile: childProg.TargetFile,
+		FileIntent: childProg.FileIntent,
 		Contexts:   childProg.Contexts,
+		Embeds:     childProg.Embeds,
 		Rules:      childProg.Rules,
+		Avoids:     childProg.Avoids,
 		Items:      childProg.Items,
 	}
 }
@@ -747,6 +1011,14 @@ func (c *checker) evalExpr(expr ast.Expr, sc *scope) (value, bool) {
 			return nil, false
 		}
 		return c.evalPromptMethod(pv, e, sc)
+
+	case *ast.CallExpr:
+		if c.templates[e.Name] != nil {
+			c.errorAt(e.Position, "template %q expands to steps and cannot be used as a value", e.Name)
+		} else {
+			c.errorAt(e.Position, "undefined template or function %q", e.Name)
+		}
+		return nil, false
 
 	default:
 		c.errorAt(expr.Pos(), "unsupported expression")

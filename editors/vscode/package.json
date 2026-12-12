@@ -1,0 +1,48 @@
+{
+  "name": "ai-lang",
+  "displayName": "AI-Lang",
+  "description": "Syntax highlighting and language configuration for AI-Lang (.al) files",
+  "version": "0.2.0",
+  "publisher": "alang",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "al",
+        "aliases": [
+          "AI-Lang",
+          "al"
+        ],
+        "extensions": [
+          ".al"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "al",
+        "scopeName": "source.al",
+        "path": "./syntaxes/al.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.go": "go",
+          "source.python": "python",
+          "source.js": "javascript",
+          "source.ts": "typescript",
+          "source.shell": "shellscript",
+          "source.json": "json",
+          "source.yaml": "yaml",
+          "source.sql": "sql",
+          "source.rust": "rust",
+          "text.html.basic": "html",
+          "source.css": "css"
+        }
+      }
+    ]
+  }
+}

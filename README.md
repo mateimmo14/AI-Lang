@@ -35,12 +35,14 @@ go build -o alang ./cmd/alang
 
 ## Key Features
 
-- **Simple CLI:** `alang file.al` compiles directly to `PROMPT.md` (or `<NAME>.md` when `name "<NAME>"` is set).
+- **Simple CLI:** `alang file.al` compiles directly to `PROMPT.md` (or `<NAME>.md` when `name "<NAME>"` is set). Supports `--format markdown | xml | compact`.
 - **File & Run Modes:**
-  - `type file "<path>"` targets a specific file and allows `function <name>:` orientation blocks.
-  - `type run` targets multi-file or project-wide tasks, disallows `function` blocks, and supports `add("<file.al>")` to embed `type file` specs into one unified execution sheet.
+  - `type file "<path>"`, `type new file "<path>"`, and `type edit file "<path>"` target a specific file with create/edit intent and allow `function <name>:` orientation blocks.
+  - `type run` targets multi-file or project-wide tasks, disallows `function` blocks, and supports `add("<file.al>")` (including globs like `add("specs/*.al")`) to embed `type file` specs into one unified execution sheet.
 - **Deferred or Inline Prompts:** Declare `p = prompt("...")` and execute it later via `p.proceed("extra instructions")`, or chain `.with(...)` and `.expect(...)`.
-- **Fusion Primitives:** `context`, `rule`, verbatim `code "go":` blocks, `step`, `if`/`else`, `for`, `run`, `verify`, `note`, `import`, and `${var}` string interpolation.
+- **Parameterized Templates:** Define `template endpoint(method, path):` and call it across functions, steps, or imported modules.
+- **Fusion Primitives:** `context`, `embed`, `rule`, `avoid`, verbatim `code "go":` blocks, `step`, `if`/`else`, `for`, `run`, `verify`, `note`, `import`, and `${var}` string interpolation.
+- **Editor Plugins:** Ready-to-use syntax highlighting and commands for Neovim ([editors/nvim/](editors/nvim/README.md)) and VS Code ([editors/vscode/](editors/vscode/README.md)).
 - **Zero External Dependencies:** Pure Go standard library.
 
 ## Documentation

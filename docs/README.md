@@ -8,6 +8,6 @@ Writing an `.al` file and compiling it with `alang <file.al>` produces a determi
 
 - [Getting Started](getting-started.md) — Install `alang`, run your first compilation (`alang file.al`), and use all CLI commands.
 - [Language Reference](language-reference.md) — Syntax, indentation, comments, directives (`name`, `type`), variables, `${var}` interpolation, triple-quoted strings, scoping, and errors/warnings.
-- [Built-ins & Blocks](builtins-and-blocks.md) — Reference for `prompt()`, `.proceed()`, `.with()`, `.expect()`, `code`, `function`, `step`, `if`/`else`, `for`, `context`, `rule`, `run`, `verify`, `note`, `import`, and `add()`.
-- [Output Format (`PROMPT.md`)](output-format.md) — Exact structure of the compiled Markdown execution sheet and why it is ordered top-to-bottom.
+- [Built-ins & Blocks](builtins-and-blocks.md) — Reference for `prompt()`, `.proceed()`, `.with()`, `.expect()`, `template`, `code`, `function`, `step`, `if`/`else`, `for`, `context`, `embed`, `rule`, `avoid`, `run`, `verify`, `note`, `import`, and `add()` (including globs).
+- [Output Formats (`markdown` / `xml` / `compact`)](output-format.md) — Exact structure of generated execution sheets and format profiles.
 - [Examples & Patterns](examples.md) — Annotated walkthroughs from single-file specs to multi-file `type run` orchestration with `add()`.

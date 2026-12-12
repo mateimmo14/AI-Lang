@@ -58,6 +58,9 @@ const (
 	ELSE
 	FOR
 	ADD
+	EMBED
+	AVOID
+	TEMPLATE
 )
 
 var typeNames = map[Type]string{
@@ -90,10 +93,13 @@ var typeNames = map[Type]string{
 	NOTE:      "note",
 	VERIFY:    "verify",
 	CODE:      "code",
-	IF:        "if",
-	ELSE:      "else",
-	FOR:       "for",
-	ADD:       "add",
+	IF:       "if",
+	ELSE:     "else",
+	FOR:      "for",
+	ADD:      "add",
+	EMBED:    "embed",
+	AVOID:    "avoid",
+	TEMPLATE: "template",
 }
 
 // String returns a human-readable name for the token type.
@@ -123,6 +129,9 @@ var keywords = map[string]Type{
 	"else":     ELSE,
 	"for":      FOR,
 	"add":      ADD,
+	"embed":    EMBED,
+	"avoid":    AVOID,
+	"template": TEMPLATE,
 }
 
 // LookupIdent returns the keyword Type if ident is a reserved keyword, or IDENT otherwise.

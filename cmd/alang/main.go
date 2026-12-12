@@ -12,7 +12,7 @@ import (
 	"alang/internal/compiler"
 )
 
-const version = "v0.1.0"
+const version = "v0.2.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -55,10 +55,11 @@ Usage:
   alang help                      Show this help
 
 Build flags:
-  -o <path>         Write output Markdown to exact file path
-  --out-dir <dir>   Write output Markdown inside <dir> (default: current directory)
-  --stdout          Print generated Markdown to stdout instead of writing a file
-  --strict          Treat warnings as errors
+  -f, --format <fmt>  Output format: markdown (default), xml, or compact
+  -o <path>           Write output to exact file path
+  --out-dir <dir>     Write output inside <dir> (default: current directory)
+  --stdout            Print generated output to stdout instead of writing a file
+  --strict            Treat warnings as errors
 
 Init flags:
   --type <file|run> Target mode (default: file)
@@ -95,18 +96,25 @@ func reorderFlags(args []string, valueFlags map[string]bool) []string {
 func runBuild(args []string) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	var outPath, outDir string
+	var outPath, outDir, formatStr string
 	var toStdout, strict bool
 	fs.StringVar(&outPath, "o", "", "exact output file path")
 	fs.StringVar(&outDir, "out-dir", ".", "output directory")
-	fs.BoolVar(&toStdout, "stdout", false, "write Markdown to stdout")
+	fs.StringVar(&formatStr, "format", "markdown", "output format (markdown, xml, compact)")
+	fs.StringVar(&formatStr, "f", "markdown", "output format (markdown, xml, compact)")
+	fs.BoolVar(&toStdout, "stdout", false, "write output to stdout")
 	fs.BoolVar(&strict, "strict", false, "treat warnings as errors")
 
-	ordered := reorderFlags(args, map[string]bool{"o": true, "out-dir": true})
+	ordered := reorderFlags(args, map[string]bool{"o": true, "out-dir": true, "format": true, "f": true})
 	if err := fs.Parse(ordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
+		return 1
+	}
+	format, err := compiler.ParseFormat(formatStr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
 	if fs.NArg() != 1 {
@@ -121,15 +129,15 @@ func runBuild(args []string) int {
 		return 1
 	}
 
-	md, steps := compiler.Compile(prog)
+	out, steps := compiler.CompileWithFormat(prog, format)
 	if toStdout {
-		fmt.Print(md)
+		fmt.Print(out)
 		return 0
 	}
 
 	dest := outPath
 	if dest == "" {
-		dest = filepath.Join(outDir, compiler.OutputFilename(prog))
+		dest = filepath.Join(outDir, compiler.OutputFilenameForFormat(prog, format))
 	}
 	if dir := filepath.Dir(dest); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -137,7 +145,7 @@ func runBuild(args []string) int {
 			return 1
 		}
 	}
-	if err := os.WriteFile(dest, []byte(md), 0o644); err != nil {
+	if err := os.WriteFile(dest, []byte(out), 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "error: cannot write %s: %v\n", dest, err)
 		return 1
 	}

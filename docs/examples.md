@@ -45,3 +45,13 @@ Uses `type run` together with `add("http_server.al")` and `add("update_docs.al")
 ```sh
 alang examples/build_app.al --stdout
 ```
+
+## 6. Globbed Modular Specs, Templates, Embed & Avoid (`examples/glob_project.al`)
+
+Demonstrates `add("specs/*.al")` expanding [examples/specs/users_api.al](../examples/specs/users_api.al) (`type new file`, `embed "schema.sql"`, `avoid`, `template endpoint(...)`) and [examples/specs/auth_api.al](../examples/specs/auth_api.al) (`type edit file`, `avoid`) in sorted order:
+
+```sh
+alang examples/glob_project.al --stdout
+alang examples/glob_project.al --stdout --format xml
+alang examples/glob_project.al --stdout --format compact
+```

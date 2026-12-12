@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"encoding/xml"
 	"fmt"
 	"strings"
 	"testing"
@@ -136,5 +137,90 @@ verify "Binary compiles cleanly"
 			t.Fatalf("out-of-order substring %q (idx=%d <= last=%d)", w, idx, lastIdx)
 		}
 		lastIdx = idx
+	}
+}
+
+func TestCompileV02MarkdownXMLAndCompact(t *testing.T) {
+	loader := func(path string) (string, error) {
+		if path == "schema.sql" {
+			return "CREATE TABLE users (id INT);\n-- literal ]]> sequence", nil
+		}
+		return "", fmt.Errorf("not found: %s", path)
+	}
+	src := `name "USERS_API"
+type new file "internal/users.go"
+embed "schema.sql" as "Database schema"
+avoid "Do not use global state"
+
+template endpoint(method, path):
+    prompt("Implement ${method} ${path}").proceed()
+    verify "${method} ${path} passes"
+
+function main:
+    avoid "Do not swallow errors"
+    endpoint("GET", "/users")
+    if "DEBUG is enabled":
+        note "Verbose logging"
+`
+	prog, diags := checker.CheckSource("users.al", src, loader)
+	if checker.HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+
+	// 1. Markdown
+	md, stepsMD := CompileWithFormat(prog, FormatMarkdown)
+	if stepsMD != 3 {
+		t.Fatalf("expected 3 steps in markdown, got %d\n%s", stepsMD, md)
+	}
+	for _, want := range []string{
+		"create new file from scratch",
+		"## Embedded Reference Files",
+		"CREATE TABLE users",
+		"## Do Not",
+		"Do not use global state",
+		"> **Avoid:** Do not swallow errors",
+		"Implement GET /users",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("markdown missing %q:\n%s", want, md)
+		}
+	}
+
+	// 2. XML (must parse as valid XML!)
+	xmlOut, stepsXML := CompileWithFormat(prog, FormatXML)
+	if stepsXML != 3 {
+		t.Fatalf("expected 3 steps in xml, got %d", stepsXML)
+	}
+	if OutputFilenameForFormat(prog, FormatXML) != "USERS_API.xml" {
+		t.Fatalf("unexpected xml filename: %s", OutputFilenameForFormat(prog, FormatXML))
+	}
+	dec := xml.NewDecoder(strings.NewReader(xmlOut))
+	for {
+		if _, err := dec.Token(); err != nil {
+			if err.Error() == "EOF" {
+				break
+			}
+			t.Fatalf("invalid XML produced: %v\n%s", err, xmlOut)
+		}
+	}
+	if !strings.Contains(xmlOut, "<do_not>") || !strings.Contains(xmlOut, "]]]]><![CDATA[>") {
+		t.Fatalf("xml missing expected elements or CDATA escape:\n%s", xmlOut)
+	}
+
+	// 3. Compact
+	cmpOut, stepsCmp := CompileWithFormat(prog, FormatCompact)
+	if stepsCmp != 3 {
+		t.Fatalf("expected 3 steps in compact, got %d", stepsCmp)
+	}
+	for _, want := range []string{
+		"EXECUTION_SHEET USERS_API | mode=file target=internal/users.go intent=new",
+		"AVOID:",
+		"EMBED schema.sql (Database schema):",
+		"1. Implement GET /users",
+		"CHECKLIST: steps=3",
+	} {
+		if !strings.Contains(cmpOut, want) {
+			t.Fatalf("compact missing %q:\n%s", want, cmpOut)
+		}
 	}
 }

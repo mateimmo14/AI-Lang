@@ -152,3 +152,65 @@ function :
 		t.Fatalf("expected parse errors, got none")
 	}
 }
+
+func TestParseV02Constructs(t *testing.T) {
+	src := `type new file "handler.go"
+embed "schema.sql" as "Database schema"
+embed "README.md"
+avoid "Do not mutate global state"
+
+template endpoint(method, path):
+    prompt("Register ${method} ${path}").proceed()
+
+template ping():
+    verify "GET /ping returns 200"
+
+function main:
+    endpoint("GET", "/users")
+    ping()
+`
+	prog, errs := Parse("v02.al", src)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	ts, ok := prog.Stmts[0].(*ast.TypeStmt)
+	if !ok || ts.Mode != "file" || ts.Intent != "new" {
+		t.Fatalf("expected TypeStmt(file, new), got %#v", prog.Stmts[0])
+	}
+	em1, ok := prog.Stmts[1].(*ast.EmbedStmt)
+	if !ok || em1.Note == nil {
+		t.Fatalf("expected EmbedStmt with note, got %#v", prog.Stmts[1])
+	}
+	em2, ok := prog.Stmts[2].(*ast.EmbedStmt)
+	if !ok || em2.Note != nil {
+		t.Fatalf("expected EmbedStmt without note, got %#v", prog.Stmts[2])
+	}
+	if _, ok := prog.Stmts[3].(*ast.AvoidStmt); !ok {
+		t.Fatalf("expected AvoidStmt, got %#v", prog.Stmts[3])
+	}
+	tmpl, ok := prog.Stmts[4].(*ast.TemplateStmt)
+	if !ok || tmpl.Name != "endpoint" || len(tmpl.Params) != 2 {
+		t.Fatalf("expected TemplateStmt endpoint(2), got %#v", prog.Stmts[4])
+	}
+	fn := prog.Stmts[6].(*ast.FunctionStmt)
+	es := fn.Body[0].(*ast.ExprStmt)
+	call, ok := es.Expr.(*ast.CallExpr)
+	if !ok || call.Name != "endpoint" || len(call.Args) != 2 {
+		t.Fatalf("expected CallExpr endpoint(2), got %#v", es.Expr)
+	}
+}
+
+func TestParseEditIntentAndDuplicateTemplateParamError(t *testing.T) {
+	src := `type edit file "auth.go"
+template dup(x, x):
+    note "${x}"
+`
+	prog, errs := Parse("edit.al", src)
+	if len(errs) == 0 {
+		t.Fatalf("expected duplicate param error")
+	}
+	ts := prog.Stmts[0].(*ast.TypeStmt)
+	if ts.Intent != "edit" {
+		t.Fatalf("expected edit intent, got %q", ts.Intent)
+	}
+}

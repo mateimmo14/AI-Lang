@@ -34,10 +34,12 @@ type NameStmt struct {
 func (s *NameStmt) Pos() token.Position { return s.Position }
 func (s *NameStmt) stmtNode()           {}
 
-// TypeStmt sets the compilation mode: `type file "main.go"` or `type run`.
+// TypeStmt sets the compilation mode: `type file "main.go"`, `type new file "main.go"`,
+// `type edit file "main.go"`, or `type run`.
 type TypeStmt struct {
 	Position token.Position
 	Mode     string // "file" or "run"
+	Intent   string // "", "new", or "edit"
 	Target   Expr   // nil when Mode == "run"
 }
 
@@ -80,6 +82,36 @@ type RuleStmt struct {
 
 func (s *RuleStmt) Pos() token.Position { return s.Position }
 func (s *RuleStmt) stmtNode()           {}
+
+// EmbedStmt embeds a local file inline at compile time: `embed "API.md" [as "spec"]`.
+type EmbedStmt struct {
+	Position token.Position
+	Path     Expr
+	Note     Expr // optional
+}
+
+func (s *EmbedStmt) Pos() token.Position { return s.Position }
+func (s *EmbedStmt) stmtNode()           {}
+
+// AvoidStmt declares a negative constraint: `avoid "Do not modify exported types"`.
+type AvoidStmt struct {
+	Position token.Position
+	Text     Expr
+}
+
+func (s *AvoidStmt) Pos() token.Position { return s.Position }
+func (s *AvoidStmt) stmtNode()           {}
+
+// TemplateStmt defines a reusable parameterized step block: `template endpoint(method, path):`.
+type TemplateStmt struct {
+	Position token.Position
+	Name     string
+	Params   []string
+	Body     []Stmt
+}
+
+func (s *TemplateStmt) Pos() token.Position { return s.Position }
+func (s *TemplateStmt) stmtNode()           {}
 
 // NoteStmt attaches guidance or rationale: `note "..."`.
 type NoteStmt struct {
@@ -225,3 +257,13 @@ type ConcatExpr struct {
 
 func (e *ConcatExpr) Pos() token.Position { return e.Position }
 func (e *ConcatExpr) exprNode()           {}
+
+// CallExpr represents `<name>(arg1, arg2, ...)`, used for calling templates.
+type CallExpr struct {
+	Position token.Position
+	Name     string
+	Args     []Expr
+}
+
+func (e *CallExpr) Pos() token.Position { return e.Position }
+func (e *CallExpr) exprNode()           {}

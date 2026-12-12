@@ -171,6 +171,12 @@ func (p *Parser) parseStmt() ast.Stmt {
 		return p.parseAddStmt()
 	case token.CONTEXT:
 		return p.parseContextStmt()
+	case token.EMBED:
+		return p.parseEmbedStmt()
+	case token.AVOID:
+		return p.parseAvoidStmt()
+	case token.TEMPLATE:
+		return p.parseTemplateStmt()
 	case token.RULE:
 		return p.parseRuleStmt()
 	case token.NOTE:
@@ -212,6 +218,10 @@ func (p *Parser) parseNameStmt() ast.Stmt {
 
 func (p *Parser) parseTypeStmt() ast.Stmt {
 	tok := p.advance() // consume 'type'
+	intent := ""
+	if p.cur().Type == token.IDENT && (p.cur().Literal == "new" || p.cur().Literal == "edit") && p.peek(1).Type == token.FILE {
+		intent = p.advance().Literal
+	}
 	switch p.cur().Type {
 	case token.FILE:
 		p.advance()
@@ -221,13 +231,13 @@ func (p *Parser) parseTypeStmt() ast.Stmt {
 			return nil
 		}
 		p.expectEndOfLine()
-		return &ast.TypeStmt{Position: tok.Pos, Mode: "file", Target: target}
+		return &ast.TypeStmt{Position: tok.Pos, Mode: "file", Intent: intent, Target: target}
 	case token.RUN:
 		p.advance()
 		p.expectEndOfLine()
 		return &ast.TypeStmt{Position: tok.Pos, Mode: "run"}
 	default:
-		p.addError(p.cur().Pos, "expected 'file <target>' or 'run' after 'type', got %s", p.cur().Type)
+		p.addError(p.cur().Pos, "expected 'file <target>', 'new file <target>', 'edit file <target>', or 'run' after 'type', got %s", p.cur().Type)
 		p.syncToNextLine()
 		return nil
 	}
@@ -281,6 +291,87 @@ func (p *Parser) parseContextStmt() ast.Stmt {
 	}
 	p.expectEndOfLine()
 	return &ast.ContextStmt{Position: tok.Pos, Target: target, Note: note}
+}
+
+func (p *Parser) parseEmbedStmt() ast.Stmt {
+	tok := p.advance() // consume 'embed'
+	path := p.parseExpr()
+	if path == nil {
+		p.syncToNextLine()
+		return nil
+	}
+	var note ast.Expr
+	if p.cur().Type == token.AS {
+		p.advance()
+		note = p.parseExpr()
+		if note == nil {
+			p.syncToNextLine()
+			return nil
+		}
+	}
+	p.expectEndOfLine()
+	return &ast.EmbedStmt{Position: tok.Pos, Path: path, Note: note}
+}
+
+func (p *Parser) parseAvoidStmt() ast.Stmt {
+	tok := p.advance() // consume 'avoid'
+	text := p.parseExpr()
+	if text == nil {
+		p.syncToNextLine()
+		return nil
+	}
+	p.expectEndOfLine()
+	return &ast.AvoidStmt{Position: tok.Pos, Text: text}
+}
+
+func (p *Parser) parseTemplateStmt() ast.Stmt {
+	tok := p.advance() // consume 'template'
+	nameTok, ok := p.expect(token.IDENT, "template name")
+	if !ok {
+		p.syncToNextLine()
+		return nil
+	}
+	if _, ok := p.expect(token.LPAREN, "after template name"); !ok {
+		p.syncToNextLine()
+		return nil
+	}
+	var params []string
+	seen := make(map[string]bool)
+	if p.cur().Type != token.RPAREN {
+		for {
+			paramTok, ok := p.expect(token.IDENT, "parameter name")
+			if !ok {
+				p.syncToNextLine()
+				return nil
+			}
+			if seen[paramTok.Literal] {
+				p.addError(paramTok.Pos, "duplicate parameter %q in template %q", paramTok.Literal, nameTok.Literal)
+			}
+			seen[paramTok.Literal] = true
+			params = append(params, paramTok.Literal)
+			if p.cur().Type == token.COMMA {
+				p.advance()
+				continue
+			}
+			break
+		}
+	}
+	if _, ok := p.expect(token.RPAREN, "after template parameters"); !ok {
+		p.syncToNextLine()
+		return nil
+	}
+	if _, ok := p.expect(token.COLON, "after template signature"); !ok {
+		p.syncToNextLine()
+		return nil
+	}
+	p.expectEndOfLine()
+	body := p.parseBlock()
+	return &ast.TemplateStmt{
+		Position: tok.Pos,
+		Name:     nameTok.Literal,
+		Params:   params,
+		Body:     body,
+	}
 }
 
 func (p *Parser) parseRuleStmt() ast.Stmt {
@@ -569,6 +660,28 @@ func (p *Parser) parsePrimary() ast.Expr {
 		return &ast.StringLit{Position: tok.Pos, Value: tok.Literal}
 	case token.IDENT:
 		p.advance()
+		if p.cur().Type == token.LPAREN {
+			p.advance() // consume '('
+			var args []ast.Expr
+			if p.cur().Type != token.RPAREN {
+				for {
+					arg := p.parseExpr()
+					if arg == nil {
+						return nil
+					}
+					args = append(args, arg)
+					if p.cur().Type == token.COMMA {
+						p.advance()
+						continue
+					}
+					break
+				}
+			}
+			if _, ok := p.expect(token.RPAREN, "to close call arguments"); !ok {
+				return nil
+			}
+			return &ast.CallExpr{Position: tok.Pos, Name: tok.Literal, Args: args}
+		}
 		return &ast.IdentExpr{Position: tok.Pos, Name: tok.Literal}
 	case token.PROMPT:
 		p.advance()
