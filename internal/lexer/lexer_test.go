@@ -152,3 +152,99 @@ func TestLexerPreservesEscapedInterpolation(t *testing.T) {
 	}
 	t.Fatalf("expected STRING token")
 }
+
+func TestLexerEmbedLineRangeTokens(t *testing.T) {
+	src := `embed "handler.go" lines 10-20 as "Handler"`
+	toks, err := Tokenize("embed.al", src)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []token.Type{
+		token.EMBED,
+		token.STRING,
+		token.IDENT,
+		token.INT,
+		token.MINUS,
+		token.INT,
+		token.AS,
+		token.STRING,
+		token.NEWLINE,
+		token.EOF,
+	}
+	if len(toks) != len(want) {
+		t.Fatalf("expected %d tokens, got %d: %+v", len(want), len(toks), toks)
+	}
+	for i, w := range want {
+		if toks[i].Type != w {
+			t.Fatalf("token[%d] = %s (%q), want %s", i, toks[i].Type, toks[i].Literal, w)
+		}
+	}
+	if toks[2].Literal != "lines" || toks[3].Literal != "10" || toks[5].Literal != "20" {
+		t.Fatalf("unexpected token literals: %+v", toks)
+	}
+}
+
+func TestLexerDoMultilineTripleAndCodeAssign(t *testing.T) {
+	// 1. `do` keyword
+	doToks, err := Tokenize("do.al", "do 'add dark mode'\n")
+	if err != nil {
+		t.Fatalf("do tokenize error: %v", err)
+	}
+	if doToks[0].Type != token.DO || doToks[1].Type != token.STRING || doToks[1].Literal != "add dark mode" {
+		t.Fatalf("unexpected do tokens: %+v", doToks)
+	}
+
+	// 2. Triple-quoted dedenting inside indented block + blank line preservation + single-line untouched
+	multiSrc := `function main:
+    do """
+        First line
+
+            Indented sub-line
+        Last line
+        """
+    s = """  keep spaces  """
+`
+	mToks, err := Tokenize("multi.al", multiSrc)
+	if err != nil {
+		t.Fatalf("multi tokenize error: %v", err)
+	}
+	var strs []string
+	for _, tok := range mToks {
+		if tok.Type == token.STRING {
+			strs = append(strs, tok.Literal)
+		}
+	}
+	if len(strs) != 2 {
+		t.Fatalf("expected 2 strings, got %d: %#v", len(strs), strs)
+	}
+	wantMulti := "First line\n\n    Indented sub-line\nLast line"
+	if strs[0] != wantMulti {
+		t.Fatalf("triple-quoted dedent mismatch:\ngot:\n%q\nwant:\n%q", strs[0], wantMulti)
+	}
+	if strs[1] != "  keep spaces  " {
+		t.Fatalf("single-line triple quote altered: %q", strs[1])
+	}
+
+	// 3. Assigned `code` raw blocks at top-level and inside indented block
+	assignSrc := `json_err = code "go":
+    w.WriteHeader(400)
+    return
+
+function CreateUser:
+    local_err = code "go":
+        return nil
+`
+	aToks, err := Tokenize("assign.al", assignSrc)
+	if err != nil {
+		t.Fatalf("assign code tokenize error: %v", err)
+	}
+	rawCount := 0
+	for _, tok := range aToks {
+		if tok.Type == token.RAW_BLOCK {
+			rawCount++
+		}
+	}
+	if rawCount != 2 {
+		t.Fatalf("expected 2 RAW_BLOCK tokens, got %d (%+v)", rawCount, aToks)
+	}
+}

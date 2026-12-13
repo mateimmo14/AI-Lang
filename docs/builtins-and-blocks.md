@@ -18,6 +18,19 @@ function main:
 
 If a prompt variable is declared in the entry file and `.proceed()` is never called on it, `alang` emits it at its declaration site with a warning (unless `--strict` is enabled). Imported prompt variables never auto-emit or warn if unused.
 
+### `do "<instruction>"` (and Multi-Line `"""..."""`)
+
+Concise shorthand for `prompt("<instruction>").proceed()` (or `.proceed()` on an existing prompt/code variable). Triple-quoted strings (`"""..."""` / `'''...'''`) automatically strip common leading indentation so multi-line prompts format cleanly:
+
+```python
+do 'add dark mode'
+
+do """
+    Decode and validate the JSON request body.
+    Return 400 with structured JSON on invalid payloads.
+"""
+```
+
 ### `.proceed([further])`
 
 Schedules the prompt for execution at the current position in the top-to-bottom plan. Accepts an optional string of further implementation details:
@@ -96,28 +109,37 @@ Declares a top-level parameter that can be set or overridden from the CLI with `
 
 ### `code [<lang>]:` and `code [<lang>] """..."""`
 
-Embeds **verbatim** source code that the agent must include as written. Inside an indented `code` block, `#`, `//`, `{...}`, quotes, and `${...}` are preserved untouched (only the common leading indentation is stripped):
+Embeds **verbatim** source code that the agent must include as written. Inside an indented `code` block, `#`, `//`, `{...}`, quotes, and `${...}` are preserved untouched (only the common leading indentation is stripped).
 
-```
-code "go":
-    package main
+You can emit `code` inline or assign it to a variable and place it with `.with(...)`, `.expect(...)`, and `.proceed([further])`:
 
-    import "net/http"
+```python
+json_err = code "go":
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(http.StatusBadRequest)
+    json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+
+function CreateUser:
+    do "Decode and validate the JSON request body"
+    json_err.proceed("use this whenever validation fails")
 ```
 
 ### `context "<target>" [as "<note>"]`
 
 Tells the agent which files, docs, or directories to read. Top-level `context` statements appear in `## Context to Read First`; block-level `context` statements become numbered steps at their exact position.
 
-### `embed "<path>" [as "<note>"]`
+### `embed "<path>" [as "<note>"] [lines <start>-<end>]`
 
 Reads `<path>` at compile time (relative to the current `.al` file) and injects its contents directly into the compiled output inside a syntax-highlighted fenced block. Useful when pasting `PROMPT.md` into web chats or agents without filesystem access:
 
 ```python
 embed "schema.sql" as "Users table schema"
+embed "handler.go" lines 10-20 as "Request handler"
+embed "handler.go:10-20"
+embed "handler.go" line 10
 ```
 
-Top-level `embed` statements appear in `## Embedded Reference Files`; block-level `embed` statements emit inline as a numbered step.
+Line ranges are 1-based and inclusive (supports `lines <start>-<end>`, `line <n>`, interpolated `lines "${span}"`, or `"<path>:<start>-<end>"`). Top-level `embed` statements appear in `## Embedded Reference Files`; block-level `embed` statements emit inline as a numbered step.
 
 ### `rule "<text>"`
 

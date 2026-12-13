@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/mateimmo14/AI-Lang/internal/ast"
@@ -197,6 +198,8 @@ func (p *Parser) parseStmt() ast.Stmt {
 		return p.parseIfStmt()
 	case token.FOR:
 		return p.parseForStmt()
+	case token.DO:
+		return p.parseDoStmt()
 	case token.IDENT:
 		if p.peek(1).Type == token.ASSIGN {
 			return p.parseAssignStmt()
@@ -323,16 +326,84 @@ func (p *Parser) parseEmbedStmt() ast.Stmt {
 		return nil
 	}
 	var note ast.Expr
-	if p.cur().Type == token.AS {
-		p.advance()
-		note = p.parseExpr()
-		if note == nil {
-			p.syncToNextLine()
-			return nil
+	var lineStart, lineEnd int
+	var lineRange ast.Expr
+	seenLines := false
+
+	for {
+		if p.cur().Type == token.AS {
+			if note != nil {
+				p.addError(p.cur().Pos, "duplicate 'as' clause in embed statement")
+				p.syncToNextLine()
+				return nil
+			}
+			p.advance()
+			note = p.parseExpr()
+			if note == nil {
+				p.syncToNextLine()
+				return nil
+			}
+			continue
 		}
+		if p.cur().Type == token.IDENT && (p.cur().Literal == "lines" || p.cur().Literal == "line") {
+			if seenLines {
+				p.addError(p.cur().Pos, "duplicate 'lines' clause in embed statement")
+				p.syncToNextLine()
+				return nil
+			}
+			seenLines = true
+			p.advance()
+			if p.cur().Type == token.INT {
+				startTok := p.advance()
+				start, err := strconv.Atoi(startTok.Literal)
+				if err != nil || start < 1 {
+					p.addError(startTok.Pos, "embed line number must be a positive integer")
+					p.syncToNextLine()
+					return nil
+				}
+				lineStart = start
+				lineEnd = start
+				if p.cur().Type == token.MINUS {
+					p.advance()
+					endTok, ok := p.expect(token.INT, "end line number after '-'")
+					if !ok {
+						p.syncToNextLine()
+						return nil
+					}
+					end, err := strconv.Atoi(endTok.Literal)
+					if err != nil || end < 1 {
+						p.addError(endTok.Pos, "embed end line number must be a positive integer")
+						p.syncToNextLine()
+						return nil
+					}
+					if end < start {
+						p.addError(endTok.Pos, "embed line range start (%d) cannot exceed end (%d)", start, end)
+						p.syncToNextLine()
+						return nil
+					}
+					lineEnd = end
+				}
+			} else {
+				lineRange = p.parseExpr()
+				if lineRange == nil {
+					p.syncToNextLine()
+					return nil
+				}
+			}
+			continue
+		}
+		break
 	}
+
 	p.expectEndOfLine()
-	return &ast.EmbedStmt{Position: tok.Pos, Path: path, Note: note}
+	return &ast.EmbedStmt{
+		Position:  tok.Pos,
+		Path:      path,
+		Note:      note,
+		LineStart: lineStart,
+		LineEnd:   lineEnd,
+		LineRange: lineRange,
+	}
 }
 
 func (p *Parser) parseAvoidStmt() ast.Stmt {
@@ -612,6 +683,17 @@ func (p *Parser) parseExprStmt() ast.Stmt {
 	return &ast.ExprStmt{Position: pos, Expr: expr}
 }
 
+func (p *Parser) parseDoStmt() ast.Stmt {
+	tok := p.advance() // consume 'do'
+	val := p.parseExpr()
+	if val == nil {
+		p.syncToNextLine()
+		return nil
+	}
+	p.expectEndOfLine()
+	return &ast.DoStmt{Position: tok.Pos, Value: val}
+}
+
 func (p *Parser) parseExpr() ast.Expr {
 	left := p.parsePostfix()
 	if left == nil {
@@ -718,6 +800,8 @@ func (p *Parser) parsePrimary() ast.Expr {
 			return nil
 		}
 		return &ast.PromptExpr{Position: tok.Pos, Text: text}
+	case token.CODE:
+		return p.parseCodeExpr()
 	case token.LPAREN:
 		p.advance()
 		inner := p.parseExpr()
@@ -732,4 +816,43 @@ func (p *Parser) parsePrimary() ast.Expr {
 		p.addError(tok.Pos, "unexpected token %s in expression", tok.Type)
 		return nil
 	}
+}
+
+func (p *Parser) parseCodeExpr() ast.Expr {
+	tok := p.advance() // consume 'code'
+
+	if p.cur().Type == token.COLON {
+		p.advance()
+		rawTok, ok := p.expect(token.RAW_BLOCK, "body after 'code:'")
+		if !ok {
+			return nil
+		}
+		return &ast.CodeExpr{Position: tok.Pos, Body: rawTok.Literal}
+	}
+
+	first := p.parseExpr()
+	if first == nil {
+		return nil
+	}
+
+	if p.cur().Type == token.COLON {
+		p.advance()
+		rawTok, ok := p.expect(token.RAW_BLOCK, "body after 'code <lang>:'")
+		if !ok {
+			return nil
+		}
+		return &ast.CodeExpr{Position: tok.Pos, Language: first, Body: rawTok.Literal}
+	}
+
+	if p.cur().Type == token.STRING {
+		bodyTok := p.advance()
+		return &ast.CodeExpr{Position: tok.Pos, Language: first, Body: bodyTok.Literal}
+	}
+
+	if strLit, ok := first.(*ast.StringLit); ok {
+		return &ast.CodeExpr{Position: tok.Pos, Body: strLit.Value}
+	}
+
+	p.addError(p.cur().Pos, "expected ':' or code string after 'code'")
+	return nil
 }

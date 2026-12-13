@@ -28,6 +28,7 @@ const (
 	DEDENT
 
 	IDENT
+	INT
 	STRING
 	RAW_BLOCK
 
@@ -38,6 +39,7 @@ const (
 	LPAREN // (
 	RPAREN // )
 	PLUS   // +
+	MINUS  // -
 
 	// Keywords
 	TYPE
@@ -62,6 +64,7 @@ const (
 	AVOID
 	TEMPLATE
 	PARAM
+	DO
 )
 
 var typeNames = map[Type]string{
@@ -71,6 +74,7 @@ var typeNames = map[Type]string{
 	INDENT:    "INDENT",
 	DEDENT:    "DEDENT",
 	IDENT:     "IDENT",
+	INT:       "INT",
 	STRING:    "STRING",
 	RAW_BLOCK: "RAW_BLOCK",
 	ASSIGN:    "=",
@@ -80,6 +84,7 @@ var typeNames = map[Type]string{
 	LPAREN:    "(",
 	RPAREN:    ")",
 	PLUS:      "+",
+	MINUS:     "-",
 	TYPE:      "type",
 	FILE:      "file",
 	RUN:       "run",
@@ -102,6 +107,7 @@ var typeNames = map[Type]string{
 	AVOID:    "avoid",
 	TEMPLATE: "template",
 	PARAM:    "param",
+	DO:       "do",
 }
 
 // String returns a human-readable name for the token type.
@@ -135,6 +141,7 @@ var keywords = map[string]Type{
 	"avoid":    AVOID,
 	"template": TEMPLATE,
 	"param":    PARAM,
+	"do":       DO,
 }
 
 // LookupIdent returns the keyword Type if ident is a reserved keyword, or IDENT otherwise.

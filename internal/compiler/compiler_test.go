@@ -260,3 +260,128 @@ function main:
 		t.Fatalf("expected compact tokens (%d) < markdown tokens (%d)", st.Formats[2].Tokens, st.Formats[0].Tokens)
 	}
 }
+
+func TestCompileEmbedLineRanges(t *testing.T) {
+	loader := func(path string) (string, error) {
+		if path == "handler.go" {
+			return "line1\nline2\nline3\nline4\n", nil
+		}
+		return "", fmt.Errorf("not found: %s", path)
+	}
+	src := `name "SLICE"
+type file "handler.go"
+embed "handler.go" lines 2-3 as "Middle lines"
+function main:
+    embed "handler.go" line 4
+`
+	prog, diags := checker.CheckSource("slice.al", src, loader)
+	if checker.HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+
+	mdOut, _ := CompileWithFormat(prog, FormatMarkdown)
+	for _, want := range []string{
+		"### `handler.go` (lines 2-3) — Middle lines",
+		"#### Step 1 — Embedded Reference: `handler.go` (line 4)",
+		"line2\nline3",
+		"line4",
+	} {
+		if !strings.Contains(mdOut, want) {
+			t.Fatalf("markdown missing %q:\n%s", want, mdOut)
+		}
+	}
+	if strings.Contains(mdOut, "line1") {
+		t.Fatalf("markdown should not contain excluded line1:\n%s", mdOut)
+	}
+
+	xmlOut, _ := CompileWithFormat(prog, FormatXML)
+	for _, want := range []string{
+		`lines="2-3"`,
+		`lines="4"`,
+	} {
+		if !strings.Contains(xmlOut, want) {
+			t.Fatalf("xml missing %q:\n%s", want, xmlOut)
+		}
+	}
+
+	cmpOut, _ := CompileWithFormat(prog, FormatCompact)
+	for _, want := range []string{
+		"EMBED handler.go (lines 2-3) (Middle lines):",
+		"1. EMBED handler.go (line 4):",
+	} {
+		if !strings.Contains(cmpOut, want) {
+			t.Fatalf("compact missing %q:\n%s", want, cmpOut)
+		}
+	}
+
+	st := CollectStats(prog)
+	wantBytes := len("line2\nline3") + len("line4")
+	if st.EmbeddedFiles != 2 || st.EmbeddedBytes != wantBytes {
+		t.Fatalf("expected 2 embedded slices / %d bytes, got %+v", wantBytes, st)
+	}
+}
+
+func TestCompileDoMultilineAndDeferredCode(t *testing.T) {
+	src := `name "CODE_SNIPPETS"
+type file "users.go"
+
+json_err = code "go":
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(http.StatusBadRequest)
+    json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+
+function CreateUser:
+    do 'Decode and validate the JSON request body'
+    if "validation fails":
+        do """
+            Line one of multi-line prompt
+
+            Line two of multi-line prompt
+            """
+        json_err.proceed("use this whenever validation fails")
+    json_err.with("API.md").expect("400 JSON").proceed("use this whenever validation fails")
+`
+	prog, diags := checker.CheckSource("users.al", src, nil)
+	if checker.HasErrors(diags) || len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+
+	// 1. Markdown
+	mdOut, stepsMD := CompileWithFormat(prog, FormatMarkdown)
+	if stepsMD != 3 {
+		t.Fatalf("expected 3 steps, got %d:\n%s", stepsMD, mdOut)
+	}
+	for _, want := range []string{
+		"Decode and validate the JSON request body",
+		"- Line one of multi-line prompt\n\n  Line two of multi-line prompt",
+		"  - **Further Instructions:** use this whenever validation fails",
+		"**Further Instructions:** use this whenever validation fails",
+		"- `API.md`",
+		"- 400 JSON",
+	} {
+		if !strings.Contains(mdOut, want) {
+			t.Fatalf("markdown missing %q:\n%s", want, mdOut)
+		}
+	}
+
+	// 2. XML (must remain well-formed)
+	xmlOut, _ := CompileWithFormat(prog, FormatXML)
+	dec := xml.NewDecoder(strings.NewReader(xmlOut))
+	for {
+		if _, err := dec.Token(); err != nil {
+			if err.Error() == "EOF" {
+				break
+			}
+			t.Fatalf("invalid XML produced: %v\n%s", err, xmlOut)
+		}
+	}
+	if !strings.Contains(xmlOut, "<further>use this whenever validation fails</further>") {
+		t.Fatalf("xml missing code <further>:\n%s", xmlOut)
+	}
+
+	// 3. Compact
+	cmpOut, _ := CompileWithFormat(prog, FormatCompact)
+	if !strings.Contains(cmpOut, "CODE (go) | Further: use this whenever validation fails | Context: API.md | Expect: 400 JSON:") {
+		t.Fatalf("compact missing deferred code metadata:\n%s", cmpOut)
+	}
+}

@@ -527,3 +527,163 @@ func TestCheckerVerifyPaths(t *testing.T) {
 		t.Fatalf("expected 1 warning for existing new target, got %v", diagsNew)
 	}
 }
+
+func TestCheckerEmbedLineRangesAndDependencies(t *testing.T) {
+	handlerCode := strings.Join([]string{
+		"package handlers",
+		"",
+		"func One() {}",
+		"func Two() {}",
+		"func Three() {}",
+		"func Four() {}",
+	}, "\n") + "\n"
+
+	loader := memLoader(map[string]string{
+		"shared.al":  "embed \"handler.go\" lines 3-5 as \"Shared slice\"\n",
+		"child.al":   "type file \"out.go\"\nembed \"handler.go:4\"\n",
+		"handler.go": handlerCode,
+	})
+
+	src := `type run
+param span = "3-4"
+import "shared.al"
+embed "handler.go:1-2" as "Header"
+step "Inspect":
+    embed "handler.go" lines ${span_var}
+    embed "handler.go" line 6
+add("child.al")
+`
+	src = strings.ReplaceAll(src, "${span_var}", "span")
+
+	prog, diags := CheckSource("main.al", src, loader)
+	if HasErrors(diags) {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+
+	if len(prog.Embeds) != 2 {
+		t.Fatalf("expected 2 top-level embeds, got %d", len(prog.Embeds))
+	}
+	if prog.Embeds[0].StartLine != 3 || prog.Embeds[0].EndLine != 5 || prog.Embeds[0].Content != "func One() {}\nfunc Two() {}\nfunc Three() {}" {
+		t.Fatalf("unexpected shared embed: %#v", prog.Embeds[0])
+	}
+	if prog.Embeds[1].Path != "handler.go" || prog.Embeds[1].Language != "go" || prog.Embeds[1].StartLine != 1 || prog.Embeds[1].EndLine != 2 || prog.Embeds[1].Content != "package handlers\n" {
+		t.Fatalf("unexpected colon embed: %#v", prog.Embeds[1])
+	}
+
+	sec := prog.Items[0].(*SectionItem)
+	es1 := sec.Items[0].(*EmbedStep)
+	if es1.StartLine != 3 || es1.EndLine != 4 || es1.Content != "func One() {}\nfunc Two() {}" {
+		t.Fatalf("unexpected interpolated lines embed step: %#v", es1)
+	}
+	es2 := sec.Items[1].(*EmbedStep)
+	if es2.StartLine != 6 || es2.EndLine != 6 || es2.Content != "func Four() {}" {
+		t.Fatalf("unexpected single line embed step: %#v", es2)
+	}
+
+	added := prog.Items[1].(*AddedFileItem)
+	if len(added.Embeds) != 1 || added.Embeds[0].Content != "func Two() {}" {
+		t.Fatalf("unexpected added child embed: %#v", added.Embeds)
+	}
+
+	// Verify Dependencies includes entry, imported, embedded, and added files.
+	depMap := make(map[string]bool)
+	for _, d := range prog.Dependencies {
+		depMap[d] = true
+	}
+	for _, wantDep := range []string{"main.al", "shared.al", "handler.go", "child.al"} {
+		if !depMap[wantDep] {
+			t.Fatalf("expected %q in Dependencies %v", wantDep, prog.Dependencies)
+		}
+	}
+
+	// Error cases: out of bounds, inverted colon range, and conflicting range syntax.
+	for _, tc := range []struct {
+		src     string
+		wantMsg string
+	}{
+		{"type run\nembed \"handler.go\" lines 5-10\n", "out of bounds"},
+		{"type run\nembed \"handler.go:5-2\"\n", "cannot exceed end line"},
+		{"type run\nembed \"handler.go:1-2\" lines 3-4\n", "cannot specify line range in both"},
+	} {
+		_, errDiags := CheckSource("err.al", tc.src, loader)
+		if !HasErrors(errDiags) || !strings.Contains(errDiags[0].Message, tc.wantMsg) {
+			t.Fatalf("for %q: expected error containing %q, got %v", tc.src, tc.wantMsg, errDiags)
+		}
+	}
+}
+
+func TestCheckerDoAndDeferredCodeSnippets(t *testing.T) {
+	loader := memLoader(map[string]string{
+		"snippets.al": `shared_err = code "go":
+    http.Error(w, "unauthorized", http.StatusUnauthorized)
+`,
+	})
+
+	src := `type file "users.go"
+import "snippets.al"
+
+json_err = code "go":
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(http.StatusBadRequest)
+    json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+
+deferred_p = prompt("Audit request fields")
+
+function CreateUser:
+    do "add dark mode"
+    do deferred_p
+    json_err.with("API.md").expect("Returns 400 JSON").proceed("use this whenever validation fails")
+    shared_err.proceed("use when token is missing")
+    do json_err
+`
+
+	prog, diags := CheckSource("users.al", src, loader)
+	if HasErrors(diags) || len(diags) != 0 {
+		t.Fatalf("expected zero diagnostics, got %v", diags)
+	}
+
+	// Only CreateUser SectionItem should be at top level (deferred slots suppressed because proceeded).
+	if len(prog.Items) != 1 {
+		t.Fatalf("expected 1 top-level item (CreateUser), got %d: %#v", len(prog.Items), prog.Items)
+	}
+	sec := prog.Items[0].(*SectionItem)
+	if len(sec.Items) != 5 {
+		t.Fatalf("expected 5 items inside CreateUser, got %d", len(sec.Items))
+	}
+
+	p0 := sec.Items[0].(*PromptStep)
+	if p0.Instruction != "add dark mode" {
+		t.Fatalf("unexpected do prompt: %#v", p0)
+	}
+	p1 := sec.Items[1].(*PromptStep)
+	if p1.Instruction != "Audit request fields" {
+		t.Fatalf("unexpected do deferred_p: %#v", p1)
+	}
+	c2 := sec.Items[2].(*CodeStep)
+	if c2.Language != "go" || c2.Further != "use this whenever validation fails" || len(c2.Contexts) != 1 || len(c2.Expectations) != 1 {
+		t.Fatalf("unexpected json_err CodeStep: %#v", c2)
+	}
+	c3 := sec.Items[3].(*CodeStep)
+	if c3.Further != "use when token is missing" || !strings.Contains(c3.Body, "http.Error") {
+		t.Fatalf("unexpected shared_err CodeStep: %#v", c3)
+	}
+	c4 := sec.Items[4].(*CodeStep)
+	if !strings.Contains(c4.Body, "StatusBadRequest") {
+		t.Fatalf("unexpected do json_err CodeStep: %#v", c4)
+	}
+
+	// Un-proceeded code variable in entry file emits a warning and materializes in place.
+	warnProg, warnDiags := CheckSource("warn.al", "type file \"a.go\"\nsnip = code \"go\":\n    println(1)\n", nil)
+	if HasErrors(warnDiags) || len(warnDiags) != 1 || warnDiags[0].Severity != "warning" {
+		t.Fatalf("expected 1 warning for un-proceeded code snippet, got %v", warnDiags)
+	}
+	if len(warnProg.Items) != 1 {
+		t.Fatalf("expected 1 materialized CodeStep, got %d", len(warnProg.Items))
+	}
+
+	// `do ""` error
+	_, emptyDo := CheckSource("emptydo.al", "type run\ndo \"   \"\n", nil)
+	if !HasErrors(emptyDo) {
+		t.Fatalf("expected error for empty do instruction")
+	}
+}

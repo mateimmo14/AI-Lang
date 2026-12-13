@@ -238,3 +238,91 @@ param port = "8080"
 		t.Fatalf("expected error for missing param name")
 	}
 }
+
+func TestParseEmbedLineRanges(t *testing.T) {
+	src := `type run
+embed "handler.go" lines 10-20
+embed "handler.go" lines 10-20 as "Handler slice"
+embed "handler.go" as "After note" lines 5-8
+embed "handler.go" line 12
+embed "handler.go" lines "${span}"
+`
+	prog, errs := Parse("embed.al", src)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	e1 := prog.Stmts[1].(*ast.EmbedStmt)
+	if e1.LineStart != 10 || e1.LineEnd != 20 || e1.Note != nil {
+		t.Fatalf("unexpected e1: %+v", e1)
+	}
+	e2 := prog.Stmts[2].(*ast.EmbedStmt)
+	if e2.LineStart != 10 || e2.LineEnd != 20 || e2.Note == nil {
+		t.Fatalf("unexpected e2: %+v", e2)
+	}
+	e3 := prog.Stmts[3].(*ast.EmbedStmt)
+	if e3.LineStart != 5 || e3.LineEnd != 8 || e3.Note == nil {
+		t.Fatalf("unexpected e3: %+v", e3)
+	}
+	e4 := prog.Stmts[4].(*ast.EmbedStmt)
+	if e4.LineStart != 12 || e4.LineEnd != 12 {
+		t.Fatalf("unexpected e4: %+v", e4)
+	}
+	e5 := prog.Stmts[5].(*ast.EmbedStmt)
+	if e5.LineRange == nil {
+		t.Fatalf("expected LineRange expression on e5, got nil")
+	}
+
+	for _, bad := range []string{
+		"type run\nembed \"a.go\" lines 20-10\n",
+		"type run\nembed \"a.go\" lines 0-5\n",
+		"type run\nembed \"a.go\" lines 10-\n",
+	} {
+		_, badErrs := Parse("bad.al", bad)
+		if len(badErrs) == 0 {
+			t.Fatalf("expected parse error for %q", bad)
+		}
+	}
+}
+
+func TestParseDoAndCodeAssignExpr(t *testing.T) {
+	src := `type file "users.go"
+json_err = code "go":
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(http.StatusBadRequest)
+
+function CreateUser:
+    do "Decode and validate request"
+    do """
+        Handle validation
+        and return error
+    """
+    json_err.proceed("use this whenever validation fails")
+`
+	prog, errs := Parse("users.al", src)
+	if len(errs) > 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	asgn, ok := prog.Stmts[1].(*ast.AssignStmt)
+	if !ok || asgn.Name != "json_err" {
+		t.Fatalf("expected AssignStmt json_err, got %#v", prog.Stmts[1])
+	}
+	ce, ok := asgn.Value.(*ast.CodeExpr)
+	if !ok || ce.Body == "" {
+		t.Fatalf("expected CodeExpr value, got %#v", asgn.Value)
+	}
+
+	fn := prog.Stmts[2].(*ast.FunctionStmt)
+	if _, ok := fn.Body[0].(*ast.DoStmt); !ok {
+		t.Fatalf("expected DoStmt at fn.Body[0], got %#v", fn.Body[0])
+	}
+	if _, ok := fn.Body[1].(*ast.DoStmt); !ok {
+		t.Fatalf("expected DoStmt at fn.Body[1], got %#v", fn.Body[1])
+	}
+	es, ok := fn.Body[2].(*ast.ExprStmt)
+	if !ok {
+		t.Fatalf("expected ExprStmt at fn.Body[2], got %#v", fn.Body[2])
+	}
+	if mc, ok := es.Expr.(*ast.MethodCallExpr); !ok || mc.Method != "proceed" {
+		t.Fatalf("expected json_err.proceed(), got %#v", es.Expr)
+	}
+}

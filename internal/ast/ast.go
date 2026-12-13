@@ -93,11 +93,14 @@ type RuleStmt struct {
 func (s *RuleStmt) Pos() token.Position { return s.Position }
 func (s *RuleStmt) stmtNode()           {}
 
-// EmbedStmt embeds a local file inline at compile time: `embed "API.md" [as "spec"]`.
+// EmbedStmt embeds a local file inline at compile time: `embed "API.md" [as "spec"] [lines 10-20]`.
 type EmbedStmt struct {
-	Position token.Position
-	Path     Expr
-	Note     Expr // optional
+	Position  token.Position
+	Path      Expr
+	Note      Expr // optional
+	LineStart int  // optional 1-based start line (0 when unspecified)
+	LineEnd   int  // optional 1-based inclusive end line (0 when unspecified)
+	LineRange Expr // optional string expression e.g. lines "10-20"
 }
 
 func (s *EmbedStmt) Pos() token.Position { return s.Position }
@@ -220,6 +223,16 @@ type ExprStmt struct {
 func (s *ExprStmt) Pos() token.Position { return s.Position }
 func (s *ExprStmt) stmtNode()           {}
 
+// DoStmt is shorthand for immediately executing a prompt or deferred value:
+// `do "add dark mode"` (equivalent to `prompt("add dark mode").proceed()`).
+type DoStmt struct {
+	Position token.Position
+	Value    Expr
+}
+
+func (s *DoStmt) Pos() token.Position { return s.Position }
+func (s *DoStmt) stmtNode()           {}
+
 // StringLit is a string literal expression.
 type StringLit struct {
 	Position token.Position
@@ -277,3 +290,14 @@ type CallExpr struct {
 
 func (e *CallExpr) Pos() token.Position { return e.Position }
 func (e *CallExpr) exprNode()           {}
+
+// CodeExpr constructs a reusable verbatim code snippet value:
+// `code "go":\n    ...` or `code "go" """..."""`.
+type CodeExpr struct {
+	Position token.Position
+	Language Expr // optional
+	Body     string
+}
+
+func (e *CodeExpr) Pos() token.Position { return e.Position }
+func (e *CodeExpr) exprNode()           {}

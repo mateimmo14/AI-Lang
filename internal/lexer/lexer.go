@@ -193,6 +193,10 @@ func (l *Lexer) NextToken() token.Token {
 			l.advance()
 			l.lineFirstToken = false
 			return l.emit(token.Token{Type: token.PLUS, Literal: "+", Pos: pos})
+		case '-':
+			l.advance()
+			l.lineFirstToken = false
+			return l.emit(token.Token{Type: token.MINUS, Literal: "-", Pos: pos})
 		case '(':
 			l.advance()
 			l.parenDepth++
@@ -227,11 +231,15 @@ func (l *Lexer) NextToken() token.Token {
 		default:
 			if isIdentStart(r) {
 				tok := l.readIdent()
-				if l.lineFirstToken {
-					l.lineStartedWithCode = (tok.Type == token.CODE)
-					l.lineFirstToken = false
+				if tok.Type == token.CODE && l.parenDepth == 0 && (l.lineFirstToken || l.lastTok == token.ASSIGN) {
+					l.lineStartedWithCode = true
 				}
+				l.lineFirstToken = false
 				return l.emit(tok)
+			}
+			if r >= '0' && r <= '9' {
+				l.lineFirstToken = false
+				return l.emit(l.readInt())
 			}
 			l.advance()
 			return l.errorToken(pos, fmt.Sprintf("unexpected character %q", r))
@@ -474,6 +482,23 @@ func (l *Lexer) readIdent() token.Token {
 	}
 }
 
+func (l *Lexer) readInt() token.Token {
+	pos := l.curPos()
+	var sb strings.Builder
+	for l.pos < len(l.src) {
+		r := l.peek()
+		if r < '0' || r > '9' {
+			break
+		}
+		sb.WriteRune(l.advance())
+	}
+	return token.Token{
+		Type:    token.INT,
+		Literal: sb.String(),
+		Pos:     pos,
+	}
+}
+
 func (l *Lexer) readString() token.Token {
 	pos := l.curPos()
 	quote := l.advance() // consume opening ' or "
@@ -530,8 +555,10 @@ func (l *Lexer) readString() token.Token {
 
 func (l *Lexer) readTripleString(pos token.Position, quote rune) token.Token {
 	// Strip a single immediate newline after opening triple quotes.
+	hadLeadingNewline := false
 	if l.peek() == '\n' {
 		l.advance()
+		hadLeadingNewline = true
 	}
 
 	var sb strings.Builder
@@ -540,7 +567,11 @@ func (l *Lexer) readTripleString(pos token.Position, quote rune) token.Token {
 			l.advance()
 			l.advance()
 			l.advance()
-			return token.Token{Type: token.STRING, Literal: sb.String(), Pos: pos}
+			return token.Token{
+				Type:    token.STRING,
+				Literal: dedentTripleString(sb.String(), hadLeadingNewline),
+				Pos:     pos,
+			}
 		}
 		if l.peek() == '\\' {
 			l.advance()
@@ -572,6 +603,69 @@ func (l *Lexer) readTripleString(pos token.Position, quote rune) token.Token {
 		sb.WriteRune(l.advance())
 	}
 	return l.errorToken(pos, "unterminated triple-quoted string")
+}
+
+func dedentTripleString(raw string, hadLeadingNewline bool) string {
+	if !hadLeadingNewline && !strings.Contains(raw, "\n") {
+		return raw
+	}
+	lines := strings.Split(raw, "\n")
+	if len(lines) > 0 && strings.Trim(lines[len(lines)-1], " \t") == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+
+	startIdx := 0
+	if !hadLeadingNewline {
+		startIdx = 1
+	}
+
+	minIndent := -1
+	expanded := make([]string, len(lines))
+	isBlank := make([]bool, len(lines))
+	for i := startIdx; i < len(lines); i++ {
+		ln := lines[i]
+		var lead strings.Builder
+		indent := 0
+		j := 0
+		for j < len(ln) {
+			if ln[j] == ' ' {
+				indent++
+				lead.WriteByte(' ')
+				j++
+			} else if ln[j] == '\t' {
+				indent += 4
+				lead.WriteString("    ")
+				j++
+			} else {
+				break
+			}
+		}
+		if j == len(ln) {
+			isBlank[i] = true
+			continue
+		}
+		expanded[i] = lead.String() + ln[j:]
+		if minIndent == -1 || indent < minIndent {
+			minIndent = indent
+		}
+	}
+	if minIndent < 0 {
+		minIndent = 0
+	}
+
+	for i := startIdx; i < len(lines); i++ {
+		if isBlank[i] {
+			lines[i] = ""
+		} else if len(expanded[i]) >= minIndent {
+			lines[i] = expanded[i][minIndent:]
+		} else {
+			lines[i] = expanded[i]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func isIdentStart(r rune) bool {

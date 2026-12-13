@@ -107,6 +107,34 @@ func (g *generator) metaTitleAndBase() (string, string) {
 	return title, base
 }
 
+func formatLineRange(start, end int) string {
+	if start <= 0 {
+		return ""
+	}
+	if end <= 0 || start == end {
+		return fmt.Sprintf("line %d", start)
+	}
+	return fmt.Sprintf("lines %d-%d", start, end)
+}
+
+func formatEmbedHeading(path string, start, end int) string {
+	lr := formatLineRange(start, end)
+	if lr == "" {
+		return fmt.Sprintf("`%s`", path)
+	}
+	return fmt.Sprintf("`%s` (%s)", path, lr)
+}
+
+func xmlLineRangeAttr(start, end int) string {
+	if start <= 0 {
+		return ""
+	}
+	if end <= 0 || start == end {
+		return fmt.Sprintf("%d", start)
+	}
+	return fmt.Sprintf("%d-%d", start, end)
+}
+
 func modeLabelMarkdown(target, intent string) string {
 	switch intent {
 	case "new":
@@ -148,10 +176,11 @@ func (g *generator) generateMarkdown() string {
 	if len(g.prog.Embeds) > 0 {
 		g.sb.WriteString("## Embedded Reference Files\n\n")
 		for _, em := range g.prog.Embeds {
+			label := formatEmbedHeading(em.Path, em.StartLine, em.EndLine)
 			if em.Note != "" {
-				g.sb.WriteString(fmt.Sprintf("### `%s` — %s\n\n", em.Path, em.Note))
+				g.sb.WriteString(fmt.Sprintf("### %s — %s\n\n", label, em.Note))
 			} else {
-				g.sb.WriteString(fmt.Sprintf("### `%s`\n\n", em.Path))
+				g.sb.WriteString(fmt.Sprintf("### %s\n\n", label))
 			}
 			g.writeFencedCode(em.Language, em.Content, "")
 			g.sb.WriteString("\n")
@@ -240,10 +269,11 @@ func (g *generator) renderMarkdownItems(items []checker.PlanItem) {
 			if len(it.Embeds) > 0 {
 				g.sb.WriteString(fmt.Sprintf("**Embedded Reference Files for `%s`:**\n\n", it.TargetFile))
 				for _, em := range it.Embeds {
+					label := formatEmbedHeading(em.Path, em.StartLine, em.EndLine)
 					if em.Note != "" {
-						g.sb.WriteString(fmt.Sprintf("- `%s` — %s\n\n", em.Path, em.Note))
+						g.sb.WriteString(fmt.Sprintf("- %s — %s\n\n", label, em.Note))
 					} else {
-						g.sb.WriteString(fmt.Sprintf("- `%s`\n\n", em.Path))
+						g.sb.WriteString(fmt.Sprintf("- %s\n\n", label))
 					}
 					g.writeFencedCode(em.Language, em.Content, "")
 					g.sb.WriteString("\n")
@@ -303,6 +333,23 @@ func (g *generator) renderMarkdownItems(items []checker.PlanItem) {
 			}
 			g.writeFencedCode(it.Language, it.Body, "")
 			g.sb.WriteString("\n")
+			if it.Further != "" {
+				g.sb.WriteString(fmt.Sprintf("**Further Instructions:** %s\n\n", it.Further))
+			}
+			if len(it.Contexts) > 0 {
+				g.sb.WriteString("**Additional Context:**\n")
+				for _, ctx := range it.Contexts {
+					g.sb.WriteString(fmt.Sprintf("- `%s`\n", ctx))
+				}
+				g.sb.WriteString("\n")
+			}
+			if len(it.Expectations) > 0 {
+				g.sb.WriteString("**Expected Outcome:**\n")
+				for _, exp := range it.Expectations {
+					g.sb.WriteString(fmt.Sprintf("- %s\n", exp))
+				}
+				g.sb.WriteString("\n")
+			}
 
 		case *checker.ContextStep:
 			g.stepNum++
@@ -315,7 +362,8 @@ func (g *generator) renderMarkdownItems(items []checker.PlanItem) {
 
 		case *checker.EmbedStep:
 			g.stepNum++
-			g.sb.WriteString(fmt.Sprintf("#### Step %d — Embedded Reference: `%s`\n\n", g.stepNum, it.Path))
+			label := formatEmbedHeading(it.Path, it.StartLine, it.EndLine)
+			g.sb.WriteString(fmt.Sprintf("#### Step %d — Embedded Reference: %s\n\n", g.stepNum, label))
 			if it.Note != "" {
 				g.sb.WriteString(fmt.Sprintf("%s\n\n", it.Note))
 			}
@@ -372,9 +420,9 @@ func (g *generator) renderMarkdownSubItems(items []checker.PlanItem, depth int) 
 	for _, item := range items {
 		switch it := item.(type) {
 		case *checker.PromptStep:
-			g.sb.WriteString(fmt.Sprintf("%s- %s\n", indent, it.Instruction))
+			g.writeIndentedBulletText(indent+"- ", indent+"  ", it.Instruction)
 			if it.Further != "" {
-				g.sb.WriteString(fmt.Sprintf("%s  - **Further Instructions:** %s\n", indent, it.Further))
+				g.writeIndentedBulletText(indent+"  - **Further Instructions:** ", indent+"    ", it.Further)
 			}
 			for _, ctx := range it.Contexts {
 				g.sb.WriteString(fmt.Sprintf("%s  - **Context:** `%s`\n", indent, ctx))
@@ -385,6 +433,15 @@ func (g *generator) renderMarkdownSubItems(items []checker.PlanItem, depth int) 
 		case *checker.CodeStep:
 			g.sb.WriteString(fmt.Sprintf("%s- Include verbatim code:\n\n", indent))
 			g.writeFencedCode(it.Language, it.Body, indent+"  ")
+			if it.Further != "" {
+				g.writeIndentedBulletText(indent+"  - **Further Instructions:** ", indent+"    ", it.Further)
+			}
+			for _, ctx := range it.Contexts {
+				g.sb.WriteString(fmt.Sprintf("%s  - **Context:** `%s`\n", indent, ctx))
+			}
+			for _, exp := range it.Expectations {
+				g.sb.WriteString(fmt.Sprintf("%s  - **Expected:** %s\n", indent, exp))
+			}
 		case *checker.ContextStep:
 			if it.Note != "" {
 				g.sb.WriteString(fmt.Sprintf("%s- Read `%s` (%s)\n", indent, it.Target, it.Note))
@@ -392,10 +449,11 @@ func (g *generator) renderMarkdownSubItems(items []checker.PlanItem, depth int) 
 				g.sb.WriteString(fmt.Sprintf("%s- Read `%s`\n", indent, it.Target))
 			}
 		case *checker.EmbedStep:
+			label := formatEmbedHeading(it.Path, it.StartLine, it.EndLine)
 			if it.Note != "" {
-				g.sb.WriteString(fmt.Sprintf("%s- Embedded reference `%s` (%s):\n\n", indent, it.Path, it.Note))
+				g.sb.WriteString(fmt.Sprintf("%s- Embedded reference %s (%s):\n\n", indent, label, it.Note))
 			} else {
-				g.sb.WriteString(fmt.Sprintf("%s- Embedded reference `%s`:\n\n", indent, it.Path))
+				g.sb.WriteString(fmt.Sprintf("%s- Embedded reference %s:\n\n", indent, label))
 			}
 			g.writeFencedCode(it.Language, it.Content, indent+"  ")
 		case *checker.RuleStep:
@@ -427,6 +485,18 @@ func (g *generator) renderMarkdownSubItems(items []checker.PlanItem, depth int) 
 			g.addedTargets = append(g.addedTargets, it.TargetFile)
 			g.sb.WriteString(fmt.Sprintf("%s- **Target File `%s`** *(added from `%s`)*:\n", indent, it.TargetFile, it.SourceFile))
 			g.renderMarkdownSubItems(it.Items, depth+1)
+		}
+	}
+}
+
+func (g *generator) writeIndentedBulletText(prefix, contIndent, text string) {
+	lines := strings.Split(text, "\n")
+	g.sb.WriteString(prefix + lines[0] + "\n")
+	for _, line := range lines[1:] {
+		if line == "" {
+			g.sb.WriteString("\n")
+		} else {
+			g.sb.WriteString(contIndent + line + "\n")
 		}
 	}
 }
@@ -509,6 +579,9 @@ func (g *generator) generateXML() string {
 			if em.Language != "" {
 				g.sb.WriteString(fmt.Sprintf(" language=%q", em.Language))
 			}
+			if lr := xmlLineRangeAttr(em.StartLine, em.EndLine); lr != "" {
+				g.sb.WriteString(fmt.Sprintf(" lines=%q", lr))
+			}
 			if em.Note != "" {
 				g.sb.WriteString(fmt.Sprintf(" note=%q", em.Note))
 			}
@@ -581,7 +654,11 @@ func (g *generator) renderXMLItems(items []checker.PlanItem, depth int, numbered
 				g.sb.WriteString(fmt.Sprintf("%s  <context target=%q note=%q />\n", pad, ctx.Target, ctx.Note))
 			}
 			for _, em := range it.Embeds {
-				g.sb.WriteString(fmt.Sprintf("%s  <embed path=%q language=%q note=%q>%s</embed>\n", pad, em.Path, em.Language, em.Note, xmlCDATA(em.Content)))
+				g.sb.WriteString(fmt.Sprintf("%s  <embed path=%q language=%q", pad, em.Path, em.Language))
+				if lr := xmlLineRangeAttr(em.StartLine, em.EndLine); lr != "" {
+					g.sb.WriteString(fmt.Sprintf(" lines=%q", lr))
+				}
+				g.sb.WriteString(fmt.Sprintf(" note=%q>%s</embed>\n", em.Note, xmlCDATA(em.Content)))
 			}
 			for _, r := range it.Rules {
 				g.sb.WriteString(fmt.Sprintf("%s  <rule>%s</rule>\n", pad, xmlEscapeText(r)))
@@ -614,6 +691,15 @@ func (g *generator) renderXMLItems(items []checker.PlanItem, depth int, numbered
 			open := g.xmlStepOpen(pad, "code", numbered)
 			g.sb.WriteString(open + "\n")
 			g.sb.WriteString(fmt.Sprintf("%s  <code language=%q target=%q>%s</code>\n", pad, it.Language, g.activeTarget, xmlCDATA(it.Body)))
+			if it.Further != "" {
+				g.sb.WriteString(fmt.Sprintf("%s  <further>%s</further>\n", pad, xmlEscapeText(it.Further)))
+			}
+			for _, ctx := range it.Contexts {
+				g.sb.WriteString(fmt.Sprintf("%s  <context>%s</context>\n", pad, xmlEscapeText(ctx)))
+			}
+			for _, exp := range it.Expectations {
+				g.sb.WriteString(fmt.Sprintf("%s  <expect>%s</expect>\n", pad, xmlEscapeText(exp)))
+			}
 			g.sb.WriteString(fmt.Sprintf("%s</step>\n", pad))
 
 		case *checker.ContextStep:
@@ -625,7 +711,11 @@ func (g *generator) renderXMLItems(items []checker.PlanItem, depth int, numbered
 		case *checker.EmbedStep:
 			open := g.xmlStepOpen(pad, "embed", numbered)
 			g.sb.WriteString(open + "\n")
-			g.sb.WriteString(fmt.Sprintf("%s  <file path=%q language=%q note=%q>%s</file>\n", pad, it.Path, it.Language, it.Note, xmlCDATA(it.Content)))
+			g.sb.WriteString(fmt.Sprintf("%s  <file path=%q language=%q", pad, it.Path, it.Language))
+			if lr := xmlLineRangeAttr(it.StartLine, it.EndLine); lr != "" {
+				g.sb.WriteString(fmt.Sprintf(" lines=%q", lr))
+			}
+			g.sb.WriteString(fmt.Sprintf(" note=%q>%s</file>\n", it.Note, xmlCDATA(it.Content)))
 			g.sb.WriteString(fmt.Sprintf("%s</step>\n", pad))
 
 		case *checker.RuleStep:
@@ -727,6 +817,9 @@ func (g *generator) generateCompact() string {
 	}
 	for _, em := range g.prog.Embeds {
 		g.sb.WriteString(fmt.Sprintf("EMBED %s", em.Path))
+		if lr := formatLineRange(em.StartLine, em.EndLine); lr != "" {
+			g.sb.WriteString(" (" + lr + ")")
+		}
 		if em.Note != "" {
 			g.sb.WriteString(" (" + em.Note + ")")
 		}
@@ -775,7 +868,11 @@ func (g *generator) renderCompactItems(items []checker.PlanItem, prefix string, 
 				g.sb.WriteString(fmt.Sprintf("%s  AVOID: %s\n", prefix, a))
 			}
 			for _, em := range it.Embeds {
-				g.sb.WriteString(fmt.Sprintf("%s  EMBED %s:\n", prefix, em.Path))
+				if lr := formatLineRange(em.StartLine, em.EndLine); lr != "" {
+					g.sb.WriteString(fmt.Sprintf("%s  EMBED %s (%s):\n", prefix, em.Path, lr))
+				} else {
+					g.sb.WriteString(fmt.Sprintf("%s  EMBED %s:\n", prefix, em.Path))
+				}
 				g.writeFencedCode(em.Language, em.Content, prefix+"  ")
 			}
 			prev := g.activeTarget
@@ -795,7 +892,17 @@ func (g *generator) renderCompactItems(items []checker.PlanItem, prefix string, 
 			}
 			g.sb.WriteString("\n")
 		case *checker.CodeStep:
-			g.sb.WriteString(fmt.Sprintf("%sCODE (%s):\n", stepPrefix(), it.Language))
+			g.sb.WriteString(fmt.Sprintf("%sCODE (%s)", stepPrefix(), it.Language))
+			if it.Further != "" {
+				g.sb.WriteString(" | Further: " + it.Further)
+			}
+			if len(it.Contexts) > 0 {
+				g.sb.WriteString(" | Context: " + strings.Join(it.Contexts, ", "))
+			}
+			if len(it.Expectations) > 0 {
+				g.sb.WriteString(" | Expect: " + strings.Join(it.Expectations, "; "))
+			}
+			g.sb.WriteString(":\n")
 			g.writeFencedCode(it.Language, it.Body, prefix)
 		case *checker.ContextStep:
 			g.sb.WriteString(fmt.Sprintf("%sREAD %s", stepPrefix(), it.Target))
@@ -804,7 +911,11 @@ func (g *generator) renderCompactItems(items []checker.PlanItem, prefix string, 
 			}
 			g.sb.WriteString("\n")
 		case *checker.EmbedStep:
-			g.sb.WriteString(fmt.Sprintf("%sEMBED %s:\n", stepPrefix(), it.Path))
+			if lr := formatLineRange(it.StartLine, it.EndLine); lr != "" {
+				g.sb.WriteString(fmt.Sprintf("%sEMBED %s (%s):\n", stepPrefix(), it.Path, lr))
+			} else {
+				g.sb.WriteString(fmt.Sprintf("%sEMBED %s:\n", stepPrefix(), it.Path))
+			}
 			g.writeFencedCode(it.Language, it.Content, prefix)
 		case *checker.RuleStep:
 			g.sb.WriteString(fmt.Sprintf("%sRULE: %s\n", prefix, it.Text))

@@ -115,12 +115,13 @@ alang copy <file.al> [flags]     # Compile and copy output to system clipboard
 alang check <file.al> [flags]    # Validate syntax, imports, add(), params, and paths
 alang stats <file.al> [flags]    # Show step count, embedded bytes, and token estimates
 alang diff <file.al> [flags]     # Compare compiled output against file on disk
+alang watch <file.al> [flags]    # Watch <file.al> & dependencies and rebuild on change
 alang init [file.al] [flags]     # Scaffold a starter .al file
 alang version                    # Print version (alang v0.3.0)
 alang help                       # Show CLI help
 ```
 
-### Build / Copy / Diff Flags
+### Build / Copy / Diff / Watch Flags
 
 Flags can appear before or after `<file.al>`:
 
@@ -131,8 +132,9 @@ Flags can appear before or after `<file.al>`:
 | `--out-dir <dir>` | Output directory when `-o` is omitted (default `.`) |
 | `--var key=value` | Set or override a `param` value (repeatable) |
 | `--verify-paths` | Verify `context` and target file paths exist on disk |
-| `--stats` | Print step, embed, and token estimates after compiling (`build`) |
+| `--stats` | Print step, embed, and token estimates after compiling (`build` / `watch`) |
 | `--stdout` | Print compiled output to stdout instead of writing a file (`build`) |
+| `--interval <dur>` | Poll interval for `watch` mode (default `300ms`) |
 | `--strict` | Treat warnings (such as un-proceeded prompt variables) as errors |
 
 ---
@@ -150,16 +152,17 @@ Flags can appear before or after `<file.al>`:
 | `import "<module.al>"` | Share `rule`, `avoid`, `context`, `embed`, `template`, vars, and prompts |
 | `add("<file.al>" \| "<glob>")` | Embed `type file` specs inside `type run` (supports sorted globs) |
 | `prompt("<text>")` | Create a prompt; chain `.with(...)`, `.expect(...)`, `.proceed([further])` |
+| `do "<text>"` | Shorthand for `prompt("<text>").proceed()` (also works on prompt/code vars and `"""..."""`) |
 | `function <name>:` | Parameterless orientation block (`type file` only) |
 | `step "<title>":` | Named execution phase (`type file` and `type run`) |
 | `template <name>(p1, ...):` | Reusable parameterized step block |
 | `if "<cond>":` / `else:` | Conditional instructions in top-to-bottom order |
 | `for "<iter>":` | Structured iteration over files, endpoints, or models |
 | `context "<path>" [as "..."]` | Direct the agent to read a file or directory |
-| `embed "<path>" [as "..."]` | Inline a local file's contents in a fenced code block at compile time |
+| `embed "<path>" [as "..."] [lines <start>-<end>]` | Inline a local file (or line range) in a fenced code block at compile time |
 | `rule "<text>"` | Positive invariant or requirement |
 | `avoid "<text>"` | Explicit negative constraint (`## Do Not`) |
-| `code ["<lang>"]:` | Indented verbatim target-language code block |
+| `code ["<lang>"]:` | Indented verbatim code block (can also be assigned `x = code "go":` and `.proceed()`ed) |
 | `run "<cmd>"` | Shell command execution checkpoint |
 | `verify "<check>"` | Verification assertion added to the Final Checklist |
 | `note "<text>"` | Explanatory callout |

@@ -42,6 +42,8 @@ func run(args []string) int {
 		return runStats(args[1:])
 	case "diff":
 		return runDiff(args[1:])
+	case "watch":
+		return runWatch(args[1:])
 	case "init":
 		return runInit(args[1:])
 	default:
@@ -60,21 +62,23 @@ Usage:
   alang check <file.al> [flags]    Validate syntax, imports, params, and rules
   alang stats <file.al> [flags]    Show step count, embedded bytes, and token estimates
   alang diff <file.al> [flags]     Compare compiled output against existing file on disk
+  alang watch <file.al> [flags]    Watch <file.al> (and dependencies) and rebuild on change
   alang init [file.al] [flags]     Create a starter .al file
   alang version                    Print alang version
   alang help                       Show this help
 
-Common flags (build, copy, check, stats, diff):
+Common flags (build, copy, check, stats, diff, watch):
   --var key=value     Set or override a 'param' value (repeatable)
   --verify-paths      Verify context and target paths exist on disk
   --strict            Treat warnings as errors
 
-Build / Copy / Diff flags:
+Build / Copy / Diff / Watch flags:
   -f, --format <fmt>  Output format: markdown (default), xml, or compact
-  -o <path>           Output file path, or directory (build/diff)
+  -o <path>           Output file path, or directory (build/diff/watch)
   --out-dir <dir>     Write output inside <dir> (default: current directory)
   --stdout            Print compiled output to stdout instead of writing a file (build)
-  --stats             Print token & format statistics after building (build)
+  --stats             Print token & format statistics after building (build/watch)
+  --interval <dur>    Poll interval for watch mode (default: 300ms)
 
 Init flags:
   --type <file|run>   Target mode (default: file)

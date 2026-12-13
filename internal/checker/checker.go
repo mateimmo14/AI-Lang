@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -59,24 +60,27 @@ type ContextItem struct {
 
 // EmbedItem represents a local file whose contents are embedded inline at compile time.
 type EmbedItem struct {
-	Path     string
-	Note     string
-	Language string
-	Content  string
+	Path      string
+	Note      string
+	Language  string
+	Content   string
+	StartLine int // optional 1-based start line (0 when full file)
+	EndLine   int // optional 1-based inclusive end line (0 when full file)
 }
 
 // ResolvedProgram is the checked intermediate representation ready for Markdown compilation.
 type ResolvedProgram struct {
-	SourceFile string
-	OutputName string
-	Mode       string // "file" or "run"
-	FileIntent string // "", "new", or "edit"
-	TargetFile string
-	Contexts   []ContextItem
-	Embeds     []EmbedItem
-	Rules      []string
-	Avoids     []string
-	Items      []PlanItem
+	SourceFile   string
+	OutputName   string
+	Mode         string // "file" or "run"
+	FileIntent   string // "", "new", or "edit"
+	TargetFile   string
+	Dependencies []string
+	Contexts     []ContextItem
+	Embeds       []EmbedItem
+	Rules        []string
+	Avoids       []string
+	Items        []PlanItem
 }
 
 // PlanItem is a node in the ordered top-to-bottom execution plan.
@@ -105,8 +109,11 @@ func (*PromptStep) planItem() {}
 
 // CodeStep represents a verbatim code snippet or block.
 type CodeStep struct {
-	Language string
-	Body     string
+	Language     string
+	Body         string
+	Further      string
+	Contexts     []string
+	Expectations []string
 }
 
 func (*CodeStep) planItem() {}
@@ -135,10 +142,12 @@ func (*AvoidStep) planItem() {}
 
 // EmbedStep represents an inline `embed` file block inside a step or function.
 type EmbedStep struct {
-	Path     string
-	Note     string
-	Language string
-	Content  string
+	Path      string
+	Note      string
+	Language  string
+	Content   string
+	StartLine int // optional 1-based start line (0 when full file)
+	EndLine   int // optional 1-based inclusive end line (0 when full file)
 }
 
 func (*EmbedStep) planItem() {}
@@ -203,6 +212,13 @@ type deferredPromptSlot struct {
 
 func (*deferredPromptSlot) planItem() {}
 
+type deferredCodeSlot struct {
+	decl *promptDecl
+	val  codeVal
+}
+
+func (*deferredCodeSlot) planItem() {}
+
 type promptDecl struct {
 	Name      string
 	Pos       token.Position
@@ -228,8 +244,18 @@ type promptVal struct {
 
 func (promptVal) isValue() {}
 
+type codeVal struct {
+	language     string
+	body         string
+	contexts     []string
+	expectations []string
+	decl         *promptDecl
+}
+
+func (codeVal) isValue() {}
+
 type executedVal struct {
-	step PromptStep
+	step PlanItem
 }
 
 func (executedVal) isValue() {}
@@ -323,6 +349,7 @@ func CheckSourceWithOptions(filePath, src string, opts CheckOptions) (*ResolvedP
 		templates:      make(map[string]*templateDef),
 		declaredParams: make(map[string]bool),
 		knownParams:    make(map[string]bool),
+		depSet:         make(map[string]bool),
 		rootScope:      newScope(nil),
 	}
 	prog := c.checkEntry(filepath.Clean(filePath), src, false)
@@ -349,9 +376,20 @@ type checker struct {
 	templateStack  []string
 	declaredParams map[string]bool
 	knownParams    map[string]bool
+	depSet         map[string]bool
+	deps           []string
 	rootScope      *scope
 	diags          []Diagnostic
 	inFunction     bool
+}
+
+func (c *checker) recordDep(path string) {
+	clean := filepath.Clean(path)
+	if clean == "" || c.depSet[clean] {
+		return
+	}
+	c.depSet[clean] = true
+	c.deps = append(c.deps, clean)
 }
 
 func (c *checker) errorAt(pos token.Position, format string, args ...any) {
@@ -371,12 +409,17 @@ func (c *checker) warnAt(pos token.Position, format string, args ...any) {
 }
 
 func (c *checker) checkEntry(filePath, src string, isChild bool) *ResolvedProgram {
+	c.recordDep(filePath)
 	astProg, parseErrs := parser.Parse(filePath, src)
 	for _, pe := range parseErrs {
 		c.errorAt(pe.Pos, "%s", pe.Message)
 	}
 	if astProg == nil {
-		return &ResolvedProgram{SourceFile: filePath, OutputName: "PROMPT"}
+		return &ResolvedProgram{
+			SourceFile:   filePath,
+			OutputName:   "PROMPT",
+			Dependencies: append([]string(nil), c.deps...),
+		}
 	}
 
 	resolved := &ResolvedProgram{
@@ -428,6 +471,7 @@ func (c *checker) checkEntry(filePath, src string, isChild bool) *ResolvedProgra
 			}
 		}
 	}
+	resolved.Dependencies = append([]string(nil), c.deps...)
 	return resolved
 }
 
@@ -534,10 +578,12 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 				resolved.Embeds = append(resolved.Embeds, em)
 			} else if !isImport {
 				items = append(items, &EmbedStep{
-					Path:     em.Path,
-					Note:     em.Note,
-					Language: em.Language,
-					Content:  em.Content,
+					Path:      em.Path,
+					Note:      em.Note,
+					Language:  em.Language,
+					Content:   em.Content,
+					StartLine: em.StartLine,
+					EndLine:   em.EndLine,
 				})
 			}
 
@@ -686,13 +732,23 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 			}
 			switch v := val.(type) {
 			case executedVal:
-				c.errorAt(s.Position, ".proceed() executes a prompt and cannot be assigned to %q", s.Name)
+				c.errorAt(s.Position, ".proceed() executes a prompt or code snippet and cannot be assigned to %q", s.Name)
 			case promptVal:
 				if !isImport {
 					decl := &promptDecl{Name: s.Name, Pos: s.Position}
 					v.decl = decl
 					sc.set(s.Name, v)
 					items = append(items, &deferredPromptSlot{decl: decl, val: v})
+				} else {
+					v.decl = nil
+					sc.set(s.Name, v)
+				}
+			case codeVal:
+				if !isImport {
+					decl := &promptDecl{Name: s.Name, Pos: s.Position}
+					v.decl = decl
+					sc.set(s.Name, v)
+					items = append(items, &deferredCodeSlot{decl: decl, val: v})
 				} else {
 					v.decl = nil
 					sc.set(s.Name, v)
@@ -718,8 +774,7 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 			}
 			switch v := val.(type) {
 			case executedVal:
-				step := v.step
-				items = append(items, &step)
+				items = append(items, v.step)
 			case promptVal:
 				if v.decl != nil {
 					v.decl.Proceeded = true
@@ -729,8 +784,58 @@ func (c *checker) checkStmtList(stmts []ast.Stmt, sc *scope, resolved *ResolvedP
 					Contexts:     append([]string(nil), v.contexts...),
 					Expectations: append([]string(nil), v.expectations...),
 				})
+			case codeVal:
+				if v.decl != nil {
+					v.decl.Proceeded = true
+				}
+				items = append(items, &CodeStep{
+					Language:     v.language,
+					Body:         v.body,
+					Contexts:     append([]string(nil), v.contexts...),
+					Expectations: append([]string(nil), v.expectations...),
+				})
 			case stringVal:
 				c.warnAt(s.Position, "standalone string expression has no effect; use note, rule, or prompt()")
+			}
+
+		case *ast.DoStmt:
+			val, ok := c.evalExpr(s.Value, sc)
+			if !ok {
+				continue
+			}
+			if isImport {
+				continue
+			}
+			switch v := val.(type) {
+			case stringVal:
+				if strings.TrimSpace(v.val) == "" {
+					c.errorAt(s.Position, "do instruction cannot be empty")
+					continue
+				}
+				items = append(items, &PromptStep{Instruction: v.val})
+			case promptVal:
+				if v.decl != nil {
+					v.decl.Proceeded = true
+				}
+				items = append(items, &PromptStep{
+					Instruction:  v.instruction,
+					Contexts:     append([]string(nil), v.contexts...),
+					Expectations: append([]string(nil), v.expectations...),
+				})
+			case codeVal:
+				if v.decl != nil {
+					v.decl.Proceeded = true
+				}
+				items = append(items, &CodeStep{
+					Language:     v.language,
+					Body:         v.body,
+					Contexts:     append([]string(nil), v.contexts...),
+					Expectations: append([]string(nil), v.expectations...),
+				})
+			case executedVal:
+				c.errorAt(s.Position, ".proceed() already executes this prompt; remove redundant 'do'")
+			default:
+				c.errorAt(s.Position, "expected a string, prompt, or code snippet after 'do'")
 			}
 		}
 	}
@@ -774,6 +879,7 @@ func (c *checker) handleImport(stmt *ast.ImportStmt, sc *scope, resolved *Resolv
 	}
 
 	c.imported[targetPath] = true
+	c.recordDep(targetPath)
 	c.activeStack = append(c.activeStack, targetPath)
 	defer func() {
 		c.activeStack = c.activeStack[:len(c.activeStack)-1]
@@ -799,27 +905,158 @@ func (c *checker) handleEmbed(stmt *ast.EmbedStmt, sc *scope, curFile string) (E
 		}
 	}
 
+	filePath, inlineStart, inlineEnd, hasInlineRange, err := splitPathLineRange(rawPath)
+	if err != nil {
+		c.errorAt(stmt.Position, "invalid line range in embed path %q: %v", rawPath, err)
+		return EmbedItem{}, false
+	}
+	if strings.TrimSpace(filePath) == "" {
+		c.errorAt(stmt.Position, "embed requires a non-empty file path")
+		return EmbedItem{}, false
+	}
+
+	var explicitStart, explicitEnd int
+	hasExplicitRange := false
+	if stmt.LineStart > 0 {
+		hasExplicitRange = true
+		explicitStart = stmt.LineStart
+		explicitEnd = stmt.LineEnd
+		if explicitEnd == 0 {
+			explicitEnd = explicitStart
+		}
+	} else if stmt.LineRange != nil {
+		rangeSpec, ok := c.evalString(stmt.LineRange, sc)
+		if !ok {
+			return EmbedItem{}, false
+		}
+		explicitStart, explicitEnd, err = parseLineRangeString(rangeSpec)
+		if err != nil {
+			c.errorAt(stmt.Position, "invalid line range %q in embed: %v", rangeSpec, err)
+			return EmbedItem{}, false
+		}
+		hasExplicitRange = true
+	}
+
+	if hasInlineRange && hasExplicitRange {
+		c.errorAt(stmt.Position, "cannot specify line range in both path and 'lines' clause")
+		return EmbedItem{}, false
+	}
+
+	startLine, endLine := 0, 0
+	if hasInlineRange {
+		startLine, endLine = inlineStart, inlineEnd
+	} else if hasExplicitRange {
+		startLine, endLine = explicitStart, explicitEnd
+	}
+
 	var targetPath string
-	if filepath.IsAbs(rawPath) {
-		targetPath = filepath.Clean(rawPath)
+	if filepath.IsAbs(filePath) {
+		targetPath = filepath.Clean(filePath)
 	} else {
-		targetPath = filepath.Clean(filepath.Join(filepath.Dir(curFile), rawPath))
+		targetPath = filepath.Clean(filepath.Join(filepath.Dir(curFile), filePath))
 	}
 
 	content, err := c.loader(targetPath)
 	if err != nil {
-		c.errorAt(stmt.Position, "cannot embed %q: %v", rawPath, err)
+		c.errorAt(stmt.Position, "cannot embed %q: %v", filePath, err)
 		return EmbedItem{}, false
 	}
+	c.recordDep(targetPath)
+
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
-	normalized = strings.TrimRight(normalized, "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+
+	var finalContent string
+	if startLine > 0 {
+		finalContent, err = sliceLines(normalized, startLine, endLine)
+		if err != nil {
+			c.errorAt(stmt.Position, "cannot embed %q: %v", filePath, err)
+			return EmbedItem{}, false
+		}
+	} else {
+		finalContent = strings.TrimRight(normalized, "\n")
+	}
 
 	return EmbedItem{
-		Path:     rawPath,
-		Note:     note,
-		Language: inferLang(rawPath),
-		Content:  normalized,
+		Path:      filePath,
+		Note:      note,
+		Language:  inferLang(filePath),
+		Content:   finalContent,
+		StartLine: startLine,
+		EndLine:   endLine,
 	}, true
+}
+
+func splitPathLineRange(rawPath string) (filePath string, start, end int, hasRange bool, err error) {
+	lastColon := strings.LastIndexByte(rawPath, ':')
+	if lastColon <= 0 || lastColon == len(rawPath)-1 {
+		return rawPath, 0, 0, false, nil
+	}
+	suffix := rawPath[lastColon+1:]
+	if strings.ContainsAny(suffix, `/\`) {
+		return rawPath, 0, 0, false, nil
+	}
+	dashCount := 0
+	for i := 0; i < len(suffix); i++ {
+		ch := suffix[i]
+		if ch >= '0' && ch <= '9' {
+			continue
+		}
+		if ch == '-' && dashCount == 0 {
+			dashCount++
+			continue
+		}
+		return rawPath, 0, 0, false, nil
+	}
+	start, end, err = parseLineRangeString(suffix)
+	if err != nil {
+		return rawPath[:lastColon], 0, 0, true, err
+	}
+	return rawPath[:lastColon], start, end, true, nil
+}
+
+func parseLineRangeString(spec string) (int, int, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return 0, 0, fmt.Errorf("empty line range")
+	}
+	parts := strings.Split(spec, "-")
+	if len(parts) > 2 {
+		return 0, 0, fmt.Errorf("expected <line> or <start>-<end>, got %q", spec)
+	}
+	start, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+	if err != nil || start < 1 {
+		return 0, 0, fmt.Errorf("line numbers must be positive integers, got %q", spec)
+	}
+	if len(parts) == 1 {
+		return start, start, nil
+	}
+	end, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err != nil || end < 1 {
+		return 0, 0, fmt.Errorf("line numbers must be positive integers, got %q", spec)
+	}
+	if end < start {
+		return 0, 0, fmt.Errorf("start line (%d) cannot exceed end line (%d)", start, end)
+	}
+	return start, end, nil
+}
+
+func sliceLines(normalized string, start, end int) (string, error) {
+	trimmed := strings.TrimSuffix(normalized, "\n")
+	if trimmed == "" {
+		if start == end {
+			return "", fmt.Errorf("line %d out of bounds (file has 0 lines)", start)
+		}
+		return "", fmt.Errorf("line range %d-%d out of bounds (file has 0 lines)", start, end)
+	}
+	lines := strings.Split(trimmed, "\n")
+	if start < 1 || end < start || start > len(lines) || end > len(lines) {
+		if start == end {
+			return "", fmt.Errorf("line %d out of bounds (file has %d line(s))", start, len(lines))
+		}
+		return "", fmt.Errorf("line range %d-%d out of bounds (file has %d line(s))", start, end, len(lines))
+	}
+	return strings.Join(lines[start-1:end], "\n"), nil
 }
 
 func inferLang(path string) string {
@@ -972,12 +1209,16 @@ func (c *checker) addSingleFile(pos token.Position, displayPath, targetPath stri
 		templates:      make(map[string]*templateDef),
 		declaredParams: make(map[string]bool),
 		knownParams:    make(map[string]bool),
+		depSet:         make(map[string]bool),
 		rootScope:      newScope(nil),
 	}
 	childProg := child.checkEntry(targetPath, src, true)
 	c.diags = append(c.diags, child.diags...)
 	for k := range child.knownParams {
 		c.knownParams[k] = true
+	}
+	for _, dep := range childProg.Dependencies {
+		c.recordDep(dep)
 	}
 
 	if childProg.Mode != "file" || childProg.TargetFile == "" {
@@ -1079,6 +1320,17 @@ func (c *checker) finalizeDeferredPrompts(items []PlanItem) []PlanItem {
 				Contexts:     append([]string(nil), it.val.contexts...),
 				Expectations: append([]string(nil), it.val.expectations...),
 			})
+		case *deferredCodeSlot:
+			if it.decl.Proceeded {
+				continue
+			}
+			c.warnAt(it.decl.Pos, "code snippet %q was declared without calling .proceed(); emitting it in-place (call %s.proceed() to control placement, or use --strict)", it.decl.Name, it.decl.Name)
+			out = append(out, &CodeStep{
+				Language:     it.val.language,
+				Body:         it.val.body,
+				Contexts:     append([]string(nil), it.val.contexts...),
+				Expectations: append([]string(nil), it.val.expectations...),
+			})
 		case *SectionItem:
 			it.Items = c.finalizeDeferredPrompts(it.Items)
 			out = append(out, it)
@@ -1137,6 +1389,21 @@ func (c *checker) evalExpr(expr ast.Expr, sc *scope) (value, bool) {
 		}
 		return promptVal{instruction: text}, true
 
+	case *ast.CodeExpr:
+		var lang string
+		if e.Language != nil {
+			var ok bool
+			lang, ok = c.evalString(e.Language, sc)
+			if !ok {
+				return nil, false
+			}
+		}
+		if strings.TrimSpace(e.Body) == "" {
+			c.errorAt(e.Position, "code block body cannot be empty")
+			return nil, false
+		}
+		return codeVal{language: lang, body: e.Body}, true
+
 	case *ast.ConcatExpr:
 		left, ok := c.evalString(e.Left, sc)
 		if !ok {
@@ -1153,12 +1420,15 @@ func (c *checker) evalExpr(expr ast.Expr, sc *scope) (value, bool) {
 		if !ok {
 			return nil, false
 		}
-		pv, ok := recv.(promptVal)
-		if !ok {
-			c.errorAt(e.Position, "cannot call .%s() on a non-prompt value", e.Method)
+		switch v := recv.(type) {
+		case promptVal:
+			return c.evalPromptMethod(v, e, sc)
+		case codeVal:
+			return c.evalCodeMethod(v, e, sc)
+		default:
+			c.errorAt(e.Position, "cannot call .%s() on a non-prompt/non-code value", e.Method)
 			return nil, false
 		}
-		return c.evalPromptMethod(pv, e, sc)
 
 	case *ast.CallExpr:
 		if c.templates[e.Name] != nil {
@@ -1231,7 +1501,7 @@ func (c *checker) evalPromptMethod(pv promptVal, call *ast.MethodCallExpr, sc *s
 			pv.decl.Proceeded = true
 		}
 		return executedVal{
-			step: PromptStep{
+			step: &PromptStep{
 				Instruction:  pv.instruction,
 				Further:      further,
 				Contexts:     append([]string(nil), pv.contexts...),
@@ -1241,6 +1511,80 @@ func (c *checker) evalPromptMethod(pv promptVal, call *ast.MethodCallExpr, sc *s
 
 	default:
 		c.errorAt(call.Position, "unknown prompt method .%s()", call.Method)
+		return nil, false
+	}
+}
+
+func (c *checker) evalCodeMethod(cv codeVal, call *ast.MethodCallExpr, sc *scope) (value, bool) {
+	switch call.Method {
+	case "with":
+		if len(call.Args) == 0 {
+			c.errorAt(call.Position, ".with() requires at least 1 context string argument")
+			return nil, false
+		}
+		contexts := append([]string(nil), cv.contexts...)
+		for _, arg := range call.Args {
+			s, ok := c.evalString(arg, sc)
+			if !ok {
+				return nil, false
+			}
+			contexts = append(contexts, s)
+		}
+		return codeVal{
+			language:     cv.language,
+			body:         cv.body,
+			contexts:     contexts,
+			expectations: append([]string(nil), cv.expectations...),
+			decl:         cv.decl,
+		}, true
+
+	case "expect":
+		if len(call.Args) != 1 {
+			c.errorAt(call.Position, ".expect() requires exactly 1 string argument, got %d", len(call.Args))
+			return nil, false
+		}
+		s, ok := c.evalString(call.Args[0], sc)
+		if !ok {
+			return nil, false
+		}
+		exps := append([]string(nil), cv.expectations...)
+		exps = append(exps, s)
+		return codeVal{
+			language:     cv.language,
+			body:         cv.body,
+			contexts:     append([]string(nil), cv.contexts...),
+			expectations: exps,
+			decl:         cv.decl,
+		}, true
+
+	case "proceed":
+		if len(call.Args) > 1 {
+			c.errorAt(call.Position, ".proceed() accepts at most 1 argument, got %d", len(call.Args))
+			return nil, false
+		}
+		var further string
+		if len(call.Args) == 1 {
+			var ok bool
+			further, ok = c.evalString(call.Args[0], sc)
+			if !ok {
+				return nil, false
+			}
+		}
+		if cv.decl != nil {
+			cv.decl.Proceeded = true
+		}
+		return executedVal{
+			step: &CodeStep{
+				Language:     cv.language,
+				Body:         cv.body,
+				Further:      further,
+				Contexts:     append([]string(nil), cv.contexts...),
+				Expectations: append([]string(nil), cv.expectations...),
+			},
+		}, true
+
+	default:
+		c.errorAt(call.Position, "unknown code snippet method .%s()", call.Method)
 		return nil, false
 	}
 }
