@@ -3,7 +3,8 @@
 /alang.exe
 /ailang
 /ailang.exe
-
+#alang code, temprorary files 
+/tmp
 # Test & coverage artifacts
 *.out
 *.test
